@@ -3219,9 +3219,9 @@ requestAnimationFrame(frame);
   hail(): void {
     hail(() => {});
   },
-  /** play YOU WON! now (tools) */
-  won(): void {
-    won(() => {});
+  /** play YOU WON! now, or a banner of these lines in this colour (tools) */
+  won(lines?: string[], ink?: string): void {
+    won(() => {}, lines ? banner(lines, ink) : YOU_WON);
   },
   get hailing() {
     return hailing;
