@@ -733,7 +733,7 @@ export const ICE_BOUNCE = 0.5;
 /** it bounces only when it hits at this speed or faster: fast enough to go back at least a tile (ICE_CRAWL) */
 export const ICE_BOUNCE_MIN = ICE_CRAWL / ICE_BOUNCE;
 export const THROW_TILES = 3; // a thrown bomb lands this many tiles away
-export const THROW_GAP_TICKS = 15; // after a throw, 0.25 s before the glove can lift or throw again (the owner's ask, 28 November 2026: a very slight pause between throws)
+export const THROW_GAP_TICKS = 9; // after a throw, 0.15 s before the glove can lift or throw again (the owner's ask, 28 November 2026: a very slight pause between throws; 0.25 s at first, too long)
 export const FLY_TICKS_PER_TILE = 7; // how long a thrown bomb takes over each tile
 
 // lives

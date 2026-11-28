@@ -322,9 +322,9 @@ const mk = (density = 0): World =>
   assert.equal(w3.bombs.length, 0);
 }
 
-// 8b. a very slight pause after a throw (the owner's ask, 28 November 2026): 0.25 s before the glove lifts again
+// 8b. a very slight pause after a throw (the owner's ask, 28 November 2026): 0.15 s before the glove lifts again
 {
-  assert.equal(THROW_GAP_TICKS, 15, '0.25 s');
+  assert.equal(THROW_GAP_TICKS, 9, '0.15 s (the owner; 0.25 s at first was too long)');
   const w = mk();
   const p = w.players[0];
   p.canGrab = true;
@@ -337,12 +337,12 @@ const mk = (density = 0): World =>
   step(w, [{ dir: 0, a: true, b: false }]); // a second bomb at your feet
   step(w, [{ dir: 0, a: false, b: true }]);
   assert.equal(p.carrying, 0, 'no lift in the pause after a throw');
-  run(w, THROW_GAP_TICKS - 4, none); // (the press below is the 14th tick after the throw)
+  run(w, THROW_GAP_TICKS - 4, none); // (the press below is the last tick of the pause)
   step(w, [{ dir: 0, a: false, b: true }]);
   assert.equal(p.carrying, 0, 'still in the pause');
   step(w, [none]);
   step(w, [{ dir: 0, a: false, b: true }]);
-  assert.ok(p.carrying, 'lifted once the 0.25 s is up');
+  assert.ok(p.carrying, 'lifted once the pause is up');
 }
 
 // 9. every arena hides at least one kick and one grab
