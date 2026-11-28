@@ -369,7 +369,7 @@ The numbers are Claude's, to be play-tested.
 - Every other match you win, on your own screen or online, **YOU WON!** slams down in gold over the arena with a few fireworks, about 2.6 seconds, before the result panel. A tap skips it. Your robot's victory dance shows through behind it.
 - Every win gets one, on every map and in every mode (the owner's ask, 28 November 2026, after a win with none: until then only a win of the whole match had one, so a round won short of Rounds to win showed none):
   - a round you win that does not yet win the match: **ROUND WON!**, in gold;
-  - your team: **RED TEAM / WINS!** for the match and **ROUND TO / RED TEAM** for a round, in the team's colour, fireworks too;
+  - your team: **RED TEAM / WINS!** for the match and **RED TEAM / TAKES THE ROUND** for a round (the owner's words; it was ROUND TO / RED TEAM for an hour), in the team's colour, fireworks too;
   - with other people on this screen: the winner's name, **VOLT / WINS!** or **ROUND TO / VOLT**, in its robot's colour, when one of them (or their team) wins; none when a CPU player does, the panel says so;
   - everyone on one team and someone lasted: **YOU / SURVIVED!**.
   - None when you lose, and none online while the menu is open (the panel waits behind it). A banner with more letters lasts a little longer, so it can be read (`banner` in hail.ts).

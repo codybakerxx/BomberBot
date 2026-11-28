@@ -1147,7 +1147,7 @@ function won(then: () => void, show: Show = YOU_WON): void {
  * Which win animation a decided round gets (the owner's ask, 28 November 2026: every win, in every mode and
  * map, on this screen and online, and a team's saying which team): none when nobody won, or when the side
  * that won has nobody playing on this screen. YOU WON! for the match, ROUND WON! for a round short of it;
- * a team's in its colour (BLUE TEAM / WINS!, ROUND TO / BLUE TEAM); with other people here, the winner's
+ * a team's in its colour (BLUE TEAM / WINS!, BLUE TEAM / TAKES THE ROUND); with other people here, the winner's
  * name in their colour; everyone on one team, YOU / SURVIVED!. ALL HAIL THE HUMAN is decided apart (hailWorthy).
  */
 function winShow(winner: number, match: boolean): Show | null {
@@ -1158,7 +1158,7 @@ function winShow(winner: number, match: boolean): Show | null {
   const t = world.players[winner].team;
   if (t >= 0) {
     const name = TEAMS[t].name.toUpperCase();
-    return banner(match ? [name, 'WINS!'] : ['ROUND TO', name], TEAMS[t].color);
+    return banner(match ? [name, 'WINS!'] : [name, 'TAKES THE ROUND'], TEAMS[t].color); // (the owner's words for a round, 28 November 2026: it was ROUND TO / RED TEAM)
   }
   if (couch()) {
     const p = world.players[winner];

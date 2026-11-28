@@ -92,7 +92,7 @@ export const YOU_WON: Show = {
  * Every other win gets a banner of its own (the owner's ask, 28 November 2026: every mode and map, on this
  * screen and online, a team's win saying which team): built from YOU_WON with its own words and colour,
  * as long as its letters need. ROUND WON! for a round that does not yet win the match; BLUE TEAM / WINS! in
- * the team's colour for a team, ROUND TO / BLUE TEAM for its round; with other people on this screen the
+ * the team's colour for a team, BLUE TEAM / TAKES THE ROUND for its round; with other people on this screen the
  * winner's name in their colour.
  */
 export function banner(lines: string[], ink?: string): Show {
