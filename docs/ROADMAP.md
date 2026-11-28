@@ -48,6 +48,48 @@ Several of these touch the rule that everything is drawn and made in code with n
 
 **A decision that is the owner's:** whether the game may use image and sound files (today everything is drawn and made in code, in one self-contained page). Where the server for online play is hosted was decided in November 2026: Cloudflare (Workers and Durable Objects), after comparing a VPS and Cloudflare Tunnel.
 
+## To do
+
+The list of what is left, kept up to date (the owner's ask, 28 November 2026). Ticked off here as things are tried or built; the decisions themselves go in "Decisions made so far" below.
+
+**Waiting to be tried on the owner's phone.** Built, but only Claude's tests have played them:
+
+- [ ] Blackout: the flash every 3 s for 0.8 s, how dark the dark is, the flashlight (15 s, 3 tiles), the chrome studs and black marble, and whether CPU players feel fair in the dark.
+- [ ] The 0.15 s pause after a throw.
+- [ ] The win animations: ROUND WON!, YOU WON!, RED TEAM / WINS!, RED TEAM / TAKES THE ROUND, YOU / SURVIVED!, DRAW!, and ALL HAIL THE HUMAN. The names with other people on one screen (VOLT / WINS!) have not been seen with real controllers.
+- [ ] The two bug fixes of 27 November: stuck between two bombs, and a bomb dropped at a Restart.
+- [ ] The 2.58 s fuse, and decoys drawn exactly like your robot.
+- [ ] The Factory's belts, Frozen Lake's ice and the Wild West's trains and TNT: their numbers are Claude's.
+- [ ] The decoy and the trip wire.
+- [ ] Online: how smooth it feels between two phones (`predict.ts`), and room invites on an iPhone home-screen app.
+- [ ] Settings › Graphics › Sharpness › Smoothest on the owner's iPhone, before it could become the default.
+
+**Questions for the owner.** Asked or offered, not yet answered:
+
+- [ ] Should the short win banners (VOLT / WINS!, DRAW!) be capped to the size of the longer ones? They fill the width, so they come out much bigger.
+- [ ] With other people on one screen, should a round read VOLT / TAKES THE ROUND, like the team's, in place of ROUND TO / VOLT?
+- [ ] Blackout: a warning light for falling blocks in the dark? White marble chips when a brick breaks?
+- [ ] The flashlight in Custom power-ups?
+- [ ] Sound effects from the owner's own MP3s: rebuilt in code (a close likeness), or the files themselves put in the game (exact, but it ends the "no sound files" rule).
+- [ ] Rounds in the square after the blocks stop: two careful players can circle for a long time. Force an end (a second, slower shrink, say), or leave it?
+- [ ] Setting bombs off by remote: wanted, and how?
+- [ ] A licence for the repository, if it is to be shared more widely.
+
+**To build later, from the owner's lists** (each talked through before building):
+
+- [ ] Music, with an off switch.
+- [ ] A graphics update.
+- [ ] More maps.
+- [ ] More power-ups.
+- [ ] More skins and character styles for the robots; choosable graphic styles.
+- [ ] Less delay online, if it can go further.
+- [ ] Animals to ride.
+
+**Known gaps in the code:**
+
+- [ ] A CPU player with no safe way left stands still (`doing = 'trapped'`); a last-ditch run is built only on Frozen Lake (docs/CPU-PLAYERS.md).
+- [ ] Beginner CPU players may not settle a fight in the square once the blocks stop.
+
 ## What the finished game should have
 
 This is the brief the project started from.
@@ -177,17 +219,7 @@ This is the brief the project started from.
 
 ## Still open
 
-- **CPU players: how they feel.** The levels are measured to be in order and safe with their own bombs. Whether each is the right difficulty for a person has to be play-tested.
-- **Rounds that do not end.** Once the blocks stop, the round goes on in the 5 by 5 square until someone wins. Normal and Hard CPU players now press there and settle it. Beginners still may not, and two careful people could circle each other for a long time. If that turns out to matter, something has to force it (a second, slower shrink, say). Not built.
-- **Round length as a choice.** The timer is fixed at 1 minute 30. `createWorld` already takes a length; the menu does not offer one yet.
-- **How many rounds make a match.** The scoreboard counts wins without end. A setting for it comes with the menus.
-- **Seeing what you hold.** The strip of collected power-ups was removed, so nothing shows your bombs, blast length, boot or glove.
-
-- **Match my thumb: separate settings for upright and sideways.** The thumb sweeps a different arc in each grip. Liked, not built yet.
-- **Setting bombs off by remote.** B was also meant to detonate. How that should work has not been decided.
-- **The final colours.** The arena is in blues for now. The look is to be revisited.
-- **More arenas.** Only the one layout style exists.
-- **A licence** for this repository, if it is ever to be shared more widely.
+Now kept in **To do** above. Settled since this list was written: round length and rounds to win are lobby settings; the square is 7 by 5 or 9 by 7; there are five maps. Seeing what you hold was Your kit in the menu, taken out at the owner's word (28 November 2026); Match my thumb was taken out of the game.
 
 ## How online play works
 
