@@ -3,7 +3,7 @@
  * before the robots come in. The animation itself has to be seen on a phone.
  */
 import assert from 'node:assert/strict';
-import { ring, HAIL, HAIL_SECONDS, YOU_WON, lettersDone } from '../src/hail';
+import { ring, HAIL, HAIL_SECONDS, YOU_WON, banner, lettersDone } from '../src/hail';
 import { SOUND_GROUPS, SOUND_NAMES } from '../src/setup';
 
 for (let n = 1; n <= 7; n++) {
@@ -20,6 +20,15 @@ for (let n = 1; n <= 7; n++) {
 }
 assert.ok(lettersDone(HAIL) < 1.6 && lettersDone(HAIL) < HAIL_SECONDS - 2, 'the letters are down well before the end');
 assert.ok(lettersDone(YOU_WON) < 1 && YOU_WON.seconds < HAIL_SECONDS && !YOU_WON.stage, 'YOU WON! is quicker and plainer');
+// every other win's banner (the owner's ask, 28 November 2026): its own words and colour, long enough for its
+// letters to land and be read, never as long as ALL HAIL THE HUMAN
+for (const lines of [['ROUND WON!'], ['RED TEAM', 'WINS!'], ['ROUND TO', 'PURPLE TEAM'], ['ROUND TO', 'ABCDEFGHIJKL']]) {
+  const b = banner(lines, '#3fa7ff');
+  assert.deepEqual(b.lines, lines);
+  assert.ok(b.seconds >= YOU_WON.seconds && b.seconds >= lettersDone(b) + 1.2, `${lines.join(' ')}: time to read it`);
+  assert.ok(b.seconds < HAIL_SECONDS && !b.stage, `${lines.join(' ')}: shorter than the special one`);
+}
+assert.equal(banner(['ROUND WON!']).ink, undefined, 'your own wins stay gold');
 for (const id of ['slam', 'firework']) {
   assert.ok(SOUND_NAMES.some(([s]) => s === id), `a sound switch for ${id}`);
   assert.ok(SOUND_GROUPS.some(([, ids]) => ids.includes(id)), `${id} in a group`);

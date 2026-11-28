@@ -57,6 +57,8 @@ export interface Show {
   backdrop: number;
   /** your robot and the CPU players bowing (ALL HAIL THE HUMAN only) */
   stage: boolean;
+  /** the letters' and fireworks' colour (a team's, or a player's); none: gold, and fireworks in your colour */
+  ink?: string;
 }
 export const HAIL: Show = {
   lines: ['ALL HAIL', 'THE HUMAN'],
@@ -85,6 +87,20 @@ export const YOU_WON: Show = {
   backdrop: 0.5,
   stage: false,
 };
+
+/**
+ * Every other win gets a banner of its own (the owner's ask, 28 November 2026: every mode and map, on this
+ * screen and online, a team's win saying which team): built from YOU_WON with its own words and colour,
+ * as long as its letters need. ROUND WON! for a round that does not yet win the match; BLUE TEAM / WINS! in
+ * the team's colour for a team, ROUND TO / BLUE TEAM for its round; with other people on this screen the
+ * winner's name in their colour.
+ */
+export function banner(lines: string[], ink?: string): Show {
+  const show: Show = { ...YOU_WON, lines, ink };
+  show.seconds = Math.max(YOU_WON.seconds, lettersDone(show) + 1.3);
+  show.fireUntil = show.seconds - 0.4;
+  return show;
+}
 
 export interface HailCast {
   /** your robot's colour */
@@ -192,8 +208,8 @@ export function playHail(cast: HailCast, hooks: HailHooks): () => void {
   return playShow(HAIL, cast, hooks);
 }
 /** YOU WON! over the whole screen (`cast.cpus` is not used). Returns a function that skips it. */
-export function playWon(hero: BotColor, hooks: HailHooks): () => void {
-  return playShow(YOU_WON, { hero, cpus: [] }, hooks);
+export function playWon(hero: BotColor, hooks: HailHooks, show: Show = YOU_WON): () => void {
+  return playShow(show, { hero, cpus: [] }, hooks);
 }
 
 function playShow(show: Show, cast: HailCast, hooks: HailHooks): () => void {
@@ -216,7 +232,13 @@ function playShow(show: Show, cast: HailCast, hooks: HailHooks): () => void {
   let shakeAt = -1;
   let px = 0; // the sprites' size, to let go of them at the end
   let warmed = 0; // robots whose sprites are made
-  const colours = [cast.hero.glow, cast.hero.light, '#ffd36a', '#fff4d6', cast.hero.glow];
+  const ink = show.ink;
+  const colours = ink ? [ink, mix(ink, '#ffffff', 0.45), '#fff4d6', ink, mix(ink, '#ffd36a', 0.4)] : [cast.hero.glow, cast.hero.light, '#ffd36a', '#fff4d6', cast.hero.glow];
+  // the letters: gold, or light, the colour and dark in the team's or player's colour
+  const face = ink ? [mix(ink, '#ffffff', 0.7), mix(ink, '#ffffff', 0.15), mix(ink, '#000000', 0.45)] : ['#fff6c4', '#ffcf45', '#d4790c'];
+  const edge = ink ? mix(ink, '#000000', 0.78) : '#3a1d02';
+  const halo = ink ? hexA(ink, 0.75) : 'rgba(255, 190, 60, 0.75)';
+  const dust = ink ? mix(ink, '#ffffff', 0.6) : '#ffe3a0';
 
   const size = (): { W: number; H: number; d: number } => {
     const W = window.innerWidth;
@@ -294,7 +316,7 @@ function playShow(show: Show, cast: HailCast, hooks: HailHooks): () => void {
     const feetY = H * (W > H ? 0.8 : 0.62);
     const cx = W / 2;
     const glow = ctx.createRadialGradient(cx, feetY, 0, cx, feetY, Math.max(W, H) * 0.55);
-    glow.addColorStop(0, hexA(cast.hero.glow, (show.stage ? 0.28 : 0.12) * ease((t - (show.stage ? HERO_AT : 0.3)) / 0.6)));
+    glow.addColorStop(0, hexA(ink ?? cast.hero.glow, (show.stage ? 0.28 : 0.12) * ease((t - (show.stage ? HERO_AT : 0.3)) / 0.6)));
     glow.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, W, H);
@@ -410,15 +432,15 @@ function playShow(show: Show, cast: HailCast, hooks: HailHooks): () => void {
           ctx.scale(sc, sc);
           ctx.translate(-mx, -my);
           const g = ctx.createLinearGradient(0, y - fs * 0.8, 0, y + fs * 0.05);
-          g.addColorStop(0, '#fff6c4');
-          g.addColorStop(0.45, '#ffcf45');
-          g.addColorStop(1, '#d4790c');
+          g.addColorStop(0, face[0]);
+          g.addColorStop(0.45, face[1]);
+          g.addColorStop(1, face[2]);
           // a dark edge, a glow, the gold, and a flash as it lands
           ctx.lineJoin = 'round';
           ctx.lineWidth = Math.max(2, fs * 0.09);
-          ctx.strokeStyle = '#3a1d02';
+          ctx.strokeStyle = edge;
           ctx.strokeText(ch, x, y);
-          ctx.shadowColor = 'rgba(255, 190, 60, 0.75)';
+          ctx.shadowColor = halo;
           ctx.shadowBlur = fs * 0.22;
           ctx.fillStyle = g;
           ctx.fillText(ch, x, y);
@@ -435,7 +457,7 @@ function playShow(show: Show, cast: HailCast, hooks: HailHooks): () => void {
             const f = flash / 0.35;
             ctx.save();
             ctx.globalAlpha *= (1 - f) * 0.7;
-            ctx.fillStyle = '#ffe3a0';
+            ctx.fillStyle = dust;
             for (const side of [-1, 1]) {
               for (let p = 0; p < 3; p++) {
                 ctx.beginPath();
@@ -570,6 +592,13 @@ function playShow(show: Show, cast: HailCast, hooks: HailHooks): () => void {
 }
 
 /** A colour from '#rrggbb' with an alpha. */
+/** Two #rrggbb colours mixed, `k` of the way from `a` to `b`. */
+function mix(a: string, b: string, k: number): string {
+  const p = parseInt(a.slice(1), 16);
+  const q = parseInt(b.slice(1), 16);
+  const ch = (sh: number): number => Math.round(((p >> sh) & 255) * (1 - k) + ((q >> sh) & 255) * k);
+  return `#${((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, '0')}`;
+}
 function hexA(hex: string, a: number): string {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${Math.max(0, Math.min(1, a))})`;

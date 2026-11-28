@@ -26,7 +26,7 @@ import { CpuSlot, Guest, ITEM_NAMES, MatchSetup, Prefs, SHARPNESS, SOUND_GROUPS,
 import { BOMB_ICON, Opt, answerConfirm, choice, confirmFirst, confirmOpen, group, heading, mount, note, slider, toggle, wireConfirm, wireFlash } from './ui';
 import { Hand, DEFAULT_SENS, OLD_SENS, SENS_DEG, SENS_MAX, STRAIGHT, sensTilt, standardAims } from './swipe';
 import { Online } from './online';
-import { playHail, playWon } from './hail';
+import { YOU_WON, banner, playHail, playWon, type Show } from './hail';
 import { BUBBLE_TAIL, createBubbles, createChat, createQuickMenu } from './quick';
 import { canInstall, howToAdd, install, isApple, myEndpoint, onWebsite, pushOff, pushOn, pushRefresh, pushState, pushTest, type PushState } from './app';
 import { decodeWorld, packInput, readCode, unpackInput, type BellAnswer, type Score, type Seat, type ServerMsg } from './net';
@@ -847,6 +847,10 @@ function render(time: number): void {
   bubbles.place((i) => headAt[i] ?? null, bubbleRoom);
 }
 
+/** The result panel, by another name, for announce (whose own `finish` plays the win animation first). */
+function showResult(title: string, text: string): void {
+  finish(title, text);
+}
 /**
  * Show the result panel. Its buttons are Next round and Menu while the match goes on; once someone has won
  * the match, Rematch (the same setup, the score back to 0) and Lobby.
@@ -1136,8 +1140,32 @@ function hail(then: () => void): void {
  * YOU WON! (the owner's ask, 27 November 2026): every match you or your team win but the special one,
  * on this screen and online (not with other people on this screen, where the panel names the winner), then `then`.
  */
-function won(then: () => void): void {
-  playWon(colorById(world.players[myIdx()].colorId), showHooks(then));
+function won(then: () => void, show: Show = YOU_WON): void {
+  playWon(colorById(world.players[myIdx()].colorId), showHooks(then), show);
+}
+/**
+ * Which win animation a decided round gets (the owner's ask, 28 November 2026: every win, in every mode and
+ * map, on this screen and online, and a team's saying which team): none when nobody won, or when the side
+ * that won has nobody playing on this screen. YOU WON! for the match, ROUND WON! for a round short of it;
+ * a team's in its colour (BLUE TEAM / WINS!, ROUND TO / BLUE TEAM); with other people here, the winner's
+ * name in their colour; everyone on one team, YOU / SURVIVED!. ALL HAIL THE HUMAN is decided apart (hailWorthy).
+ */
+function winShow(winner: number, match: boolean): Show | null {
+  if (winner < 0) return null;
+  const ours = couch() ? world.players.some((_, i) => human(i) && onSide(i, winner)) : onSide(myIdx(), winner);
+  if (!ours) return null;
+  if (world.coop) return banner(['YOU', 'SURVIVED!']);
+  const t = world.players[winner].team;
+  if (t >= 0) {
+    const name = TEAMS[t].name.toUpperCase();
+    return banner(match ? [name, 'WINS!'] : ['ROUND TO', name], TEAMS[t].color);
+  }
+  if (couch()) {
+    const p = world.players[winner];
+    const name = (winner === 0 ? myName || botName(colorById(p.colorId)) : botName(colorById(p.colorId))).toUpperCase();
+    return banner(match ? [name, 'WINS!'] : ['ROUND TO', name], colorById(p.colorId).glow);
+  }
+  return match ? YOU_WON : banner(['ROUND WON!']);
 }
 
 /** The result panel for a decided round (the score already counted). */
@@ -1147,6 +1175,15 @@ function announce(): void {
   const winner = world.over ? world.over.winner : -1;
   const how = howOut();
   const teams = world.teams;
+  // the win animation first, then the panel (online the menu may be open: no animation then)
+  const menuUp = mode === 'pause' || mode === 'settings';
+  const hailIt = !menuUp && hailWorthy();
+  const show = menuUp || hailIt ? null : winShow(winner, matchWinner >= 0);
+  const finish = (title: string, text: string): void => {
+    if (hailIt) hail(() => showResult(title, text));
+    else if (show) won(() => showResult(title, text), show);
+    else showResult(title, text);
+  };
   if (world.coop) {
     // everyone on one team (the lobby's Custom teams, all one colour): the round is played together
     if (matchWinner >= 0) finish('Your team wins the match', `Everyone on one team. First to ${setup.firstTo}. Final score ${scoreLine()}.`);
@@ -1162,10 +1199,7 @@ function announce(): void {
   } else if (matchWinner >= 0 && onSide(mi, matchWinner)) {
     const title = teams ? 'Your team wins the match' : 'You win the match';
     const text = `${teams ? `${sideName(matchWinner)}. ` : ''}First to ${setup.firstTo}. Final score ${scoreLine()}.`;
-    const menuUp = mode === 'pause' || mode === 'settings'; // (online the menu may be open: no animation then)
-    if (menuUp) finish(title, text);
-    else if (hailWorthy()) hail(() => finish(title, text));
-    else won(() => finish(title, text));
+    finish(title, text);
   }
   else if (matchWinner >= 0) finish(`${sideName(matchWinner)} wins the match`, `First to ${setup.firstTo}. Final score ${scoreLine()}.${me.alive ? '' : ' ' + how}`);
   else if (winner >= 0 && onSide(mi, winner)) finish(teams ? 'Your team wins the round' : 'You win the round', `${teams ? `${sideName(winner)}, last side standing.` : 'Last bot standing.'} ${wins[mi]} of ${setup.firstTo} to win the match.`);
