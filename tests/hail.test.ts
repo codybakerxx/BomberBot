@@ -3,7 +3,7 @@
  * before the robots come in. The animation itself has to be seen on a phone.
  */
 import assert from 'node:assert/strict';
-import { ring, HAIL, HAIL_SECONDS, YOU_WON, banner, lettersDone } from '../src/hail';
+import { ring, DRAW, HAIL, HAIL_SECONDS, YOU_WON, banner, lettersDone } from '../src/hail';
 import { SOUND_GROUPS, SOUND_NAMES } from '../src/setup';
 
 for (let n = 1; n <= 7; n++) {
@@ -29,6 +29,7 @@ for (const lines of [['ROUND WON!'], ['RED TEAM', 'WINS!'], ['PURPLE TEAM', 'TAK
   assert.ok(b.seconds < HAIL_SECONDS && !b.stage, `${lines.join(' ')}: shorter than the special one`);
 }
 assert.equal(banner(['ROUND WON!']).ink, undefined, 'your own wins stay gold');
+assert.ok(DRAW.lines[0] === 'DRAW!' && DRAW.fireFrom > DRAW.seconds, 'a draw: DRAW!, and no fireworks');
 for (const id of ['slam', 'firework']) {
   assert.ok(SOUND_NAMES.some(([s]) => s === id), `a sound switch for ${id}`);
   assert.ok(SOUND_GROUPS.some(([, ids]) => ids.includes(id)), `${id} in a group`);

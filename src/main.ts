@@ -26,7 +26,7 @@ import { CpuSlot, Guest, ITEM_NAMES, MatchSetup, Prefs, SHARPNESS, SOUND_GROUPS,
 import { BOMB_ICON, Opt, answerConfirm, choice, confirmFirst, confirmOpen, group, heading, mount, note, slider, toggle, wireConfirm, wireFlash } from './ui';
 import { Hand, DEFAULT_SENS, OLD_SENS, SENS_DEG, SENS_MAX, STRAIGHT, sensTilt, standardAims } from './swipe';
 import { Online } from './online';
-import { YOU_WON, banner, playHail, playWon, type Show } from './hail';
+import { DRAW, YOU_WON, banner, playHail, playWon, type Show } from './hail';
 import { BUBBLE_TAIL, createBubbles, createChat, createQuickMenu } from './quick';
 import { canInstall, howToAdd, install, isApple, myEndpoint, onWebsite, pushOff, pushOn, pushRefresh, pushState, pushTest, type PushState } from './app';
 import { decodeWorld, packInput, readCode, unpackInput, type BellAnswer, type Score, type Seat, type ServerMsg } from './net';
@@ -1145,13 +1145,13 @@ function won(then: () => void, show: Show = YOU_WON): void {
 }
 /**
  * Which win animation a decided round gets (the owner's ask, 28 November 2026: every win, in every mode and
- * map, on this screen and online, and a team's saying which team): none when nobody won, or when the side
+ * map, on this screen and online, and a team's saying which team): DRAW! for a draw; none when the side
  * that won has nobody playing on this screen. YOU WON! for the match, ROUND WON! for a round short of it;
  * a team's in its colour (BLUE TEAM / WINS!, BLUE TEAM / TAKES THE ROUND); with other people here, the winner's
  * name in their colour; everyone on one team, YOU / SURVIVED!. ALL HAIL THE HUMAN is decided apart (hailWorthy).
  */
 function winShow(winner: number, match: boolean): Show | null {
-  if (winner < 0) return null;
+  if (winner < 0) return DRAW; // (a draw: nobody left standing, or everyone on one team and all out)
   const ours = couch() ? world.players.some((_, i) => human(i) && onSide(i, winner)) : onSide(myIdx(), winner);
   if (!ours) return null;
   if (world.coop) return banner(['YOU', 'SURVIVED!']);

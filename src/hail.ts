@@ -182,6 +182,12 @@ function thuds(lines: string[]): number[] {
 export const lettersDone = (show: Show): number => Math.max(...landings(show.lines).flat());
 
 /**
+ * A draw (the owner's ask, 28 November 2026: one generic banner for a draw): DRAW! in steel grey, for everyone
+ * on this screen and online, with no fireworks.
+ */
+export const DRAW: Show = { ...banner(['DRAW!'], '#b8c2d6'), fireFrom: 99, fireUntil: 99 };
+
+/**
  * Where the CPU players stand: a half circle round your robot, those on the left facing right and those on
  * the right facing left, the middle (behind you) left empty so nobody hides behind your robot. Returned in
  * units of the stage: x across from your feet in tiles, y back (up the screen) in tiles, and which way each faces.

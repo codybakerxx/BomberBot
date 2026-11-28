@@ -372,7 +372,8 @@ The numbers are Claude's, to be play-tested.
   - your team: **RED TEAM / WINS!** for the match and **RED TEAM / TAKES THE ROUND** for a round (the owner's words; it was ROUND TO / RED TEAM for an hour), in the team's colour, fireworks too;
   - with other people on this screen: the winner's name, **VOLT / WINS!** or **ROUND TO / VOLT**, in its robot's colour, when one of them (or their team) wins; none when a CPU player does, the panel says so;
   - everyone on one team and someone lasted: **YOU / SURVIVED!**.
-  - None when you lose, and none online while the menu is open (the panel waits behind it). A banner with more letters lasts a little longer, so it can be read (`banner` in hail.ts).
+  - a draw (nobody left standing, or everyone on one team and all out): **DRAW!** in steel grey, no fireworks, for everyone (the owner's ask, the same day).
+  - None when someone else wins, and none online while the menu is open (the panel waits behind it). A banner with more letters lasts a little longer, so it can be read (`banner` in hail.ts).
 
 ### All hail the human
 
