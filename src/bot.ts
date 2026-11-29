@@ -224,7 +224,7 @@ export const LEVELS: Record<BotLevel, LevelSpec> = {
     evade: false,
     spareItems: false,
     dodgeCurse: false,
-    squareBold: false,
+    squareBold: true, // (it was false: Beginners let fights in the square drag on; the owner asked that they finish them, 28 November 2026)
     blockSight: 55,
     wobble: 0.6,
     fly: 0.15,

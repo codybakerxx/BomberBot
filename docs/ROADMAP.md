@@ -64,16 +64,18 @@ The list of what is left, kept up to date (the owner's ask, 28 November 2026). T
 - [ ] Online: how smooth it feels between two phones (`predict.ts`), and room invites on an iPhone home-screen app.
 - [ ] Settings › Graphics › Sharpness › Smoothest on the owner's iPhone, before it could become the default.
 
-**Questions for the owner.** Asked or offered, not yet answered:
+**Questions for the owner.** Answered 28 November 2026 and built the same day, except where it says otherwise:
 
-- [ ] Should the short win banners (VOLT / WINS!, DRAW!) be capped to the size of the longer ones? They fill the width, so they come out much bigger.
-- [ ] With other people on one screen, should a round read VOLT / TAKES THE ROUND, like the team's, in place of ROUND TO / VOLT?
-- [ ] Blackout: a warning light for falling blocks in the dark? White marble chips when a brick breaks?
-- [ ] The flashlight in Custom power-ups?
-- [ ] Sound effects from the owner's own MP3s: rebuilt in code (a close likeness), or the files themselves put in the game (exact, but it ends the "no sound files" rule).
-- [ ] Rounds in the square after the blocks stop: two careful players can circle for a long time. Force an end (a second, slower shrink, say), or leave it?
-- [ ] Setting bombs off by remote: wanted, and how?
-- [ ] A licence for the repository, if it is to be shared more widely.
+- [x] Short win banners capped: left to Claude; none is bigger than YOU WON! now.
+- [x] With other people on one screen a round reads **VOLT / TAKES THE ROUND**.
+- [x] Blackout: two red flashes in the second before blocks start to fall, a red glow on a block in the air, white marble chips.
+- [x] The flashlight in Custom power-ups.
+- [ ] Sound effects from the owner's own MP3s: rebuilt in code if possible, to keep the game small; to go through when the time comes.
+- [x] Fights in the middle forced to end: overtime, a ring of the middle every 30 s.
+- [x] Setting bombs off by remote: not wanted.
+- [ ] A licence for the repository: the owner is weighing it up (Claude set out what one does, the same day).
+
+**Also waiting to be tried, from 28 November 2026:** overtime, Blackout's red warning and white chips, the flashlight's block in Custom power-ups, Beginner CPU players pressing in the middle.
 
 **To build later, from the owner's lists** (each talked through before building):
 
@@ -87,8 +89,9 @@ The list of what is left, kept up to date (the owner's ask, 28 November 2026). T
 
 **Known gaps in the code:**
 
-- [ ] A CPU player with no safe way left stands still (`doing = 'trapped'`); a last-ditch run is built only on Frozen Lake (docs/CPU-PLAYERS.md).
-- [ ] Beginner CPU players may not settle a fight in the square once the blocks stop.
+- [ ] A CPU player with no safe way left stands still (`doing = 'trapped'`); a last-ditch run is built only on Frozen Lake (docs/CPU-PLAYERS.md). The owner: that is OK (28 November 2026).
+- [x] Beginner CPU players now press in the square to finish a fight, like Normal and Hard (the owner's ask, 28 November 2026).
+- [ ] Two CPU players of the same level can end up on the same tile in the last strip, dodging each other's bombs together; overtime stops short of closing it. Against a person the person ends it.
 
 ## What the finished game should have
 
@@ -292,6 +295,7 @@ The rules were written with this in mind from the start: they use no browser fea
 - 27 November 2026 (the owner's design, his picks asked): a fifth map, **Blackout**: pitch black, a flash every 8 s for half a second, a flashlight power-up (15 s, 3 tiles), only flashlights, bombs and blasts lighting the dark, no robot glowing; black and white checks, chrome spikes, speaker cabinets; CPU players blind too (docs/GAME-RULES.md › Blackout).
 - 27 November 2026 (the owner's two bug reports): the touch controls no longer hang on to a finger the phone lost track of. A lost thumb made the pad ignore new swipes (the robot kept pushing the last way, looking stuck between two bombs), and a lost A dropped a bomb on the first tick after Restart. docs/CONTROLS.md › Fingers the phone loses track of.
 - 27 November 2026 (the owner): **YOU WON!**, a plain win animation for every other match you win, on this screen and online: gold letters and a few fireworks over the arena for 2.6 s, then the result panel (`playWon` in `src/hail.ts`).
+- 28 November 2026 (the owner's answers to the To do questions): **overtime** (30 s after the last block with no winner, the middle's outer ring falls, a block every 0.2 s, and 30 s after each ring the next, down to a 3 by 1 strip, or 5 by 3 where the middle row is pillars); **Beginner CPU players press in the square** too; **Blackout** warns of falling blocks with two red flashes before they start and a red glow on each block in the air, and its marble breaks with white chips; the **flashlight** is in Custom power-ups; one-screen rounds read **VOLT / TAKES THE ROUND**; short banners no bigger than YOU WON! (Claude's pick at his word); no remote detonation. Online `PROTOCOL` 24.
 - 28 November 2026 (the owner): a draw gets its own animation, **DRAW!** in steel grey, no fireworks, for everyone, here and online.
 - 28 November 2026 (the owner): a team's round reads **RED TEAM / TAKES THE ROUND** (it was ROUND TO / RED TEAM).
 - 28 November 2026 (the owner: he won with no animation, Mini, Classic): **every win has an animation**, on every map and mode, here and online: ROUND WON! for a round short of the match (until then only winning the match had one), a team's in its colour (RED TEAM / WINS!, ROUND TO / RED TEAM, since RED TEAM / TAKES THE ROUND), the winner's name with other people on this screen, YOU / SURVIVED! with everyone on one team.

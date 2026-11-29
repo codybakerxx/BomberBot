@@ -39,6 +39,7 @@ import {
   ITEM_AMOUNTS,
   ITEM_SHARE_STEP,
   ITEM_NAMES,
+  TORCH_NAME,
   MatchSetup,
   MAX_CPUS,
   MAX_FIRST_TO,
@@ -1754,7 +1755,7 @@ export function createLobby(host: LobbyHost): {
         // switch (none for the extra bomb and the flame: always on), and right under it, set in under the name,
         // How often while it is on. A line only between one power-up and the next, so each slider and switch
         // plainly belongs to the power-up above it.
-        under: ITEM_NAMES.map(([kind, name, what]) => {
+        under: [...ITEM_NAMES, TORCH_NAME].map(([kind, name, what]) => {
           const icon = document.createElement('canvas');
           let drawnAt = 0;
           const paint = (): void => {

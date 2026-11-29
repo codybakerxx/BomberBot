@@ -3,7 +3,7 @@
  * players who see only what is lit.
  */
 import assert from 'node:assert/strict';
-import { createWorld, step, World, PlayerInput, flashLight, isLit, lights, withTorches, ITEM_CHANCE, FLASH_EVERY, FLASH_TICKS, LIGHTS_OUT, TORCH_TICKS, TORCH_REACH, TORCH_SURE, TICK_HZ } from '../src/sim';
+import { createWorld, step, World, PlayerInput, flashLight, isLit, lights, withTorches, ITEM_CHANCE, FLASH_EVERY, FLASH_TICKS, LIGHTS_OUT, TORCH_TICKS, TORCH_REACH, TORCH_SURE, TICK_HZ, stageStarts, redFlash, RED_FLASH_TICKS } from '../src/sim';
 import { createBot, botInput } from '../src/bot';
 import { defaultSetup, worldConfig } from '../src/setup';
 
@@ -81,4 +81,40 @@ const arena = (seed = 3, extra = {}): World => createWorld({ seed, players: [{ c
     return `${w.tick}|${w.players.map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)},${p.alive}`).join(';')}`;
   };
   assert.equal(play(), play(), 'the same match twice');
+}
+
+// the warning before blocks fall in the dark (the owner's ask, 28 November 2026): two red flashes in the second
+// before 0:00 and before each overtime ring, and a block in the air glows red over its tile
+{
+  const w = createWorld({ seed: 4, players: [{ colorId: 'gold' }, { colorId: 'blue' }], dark: true, softDensity: 0 });
+  const starts = stageStarts(w);
+  assert.equal(starts[0], w.roundTicks);
+  w.tick = starts[0] - 80;
+  assert.equal(redFlash(w), 0, 'nothing more than a second before');
+  let lit = 0;
+  for (w.tick = starts[0] - 60; w.tick < starts[0]; w.tick++) if (redFlash(w) > 0.5) lit++;
+  assert.ok(lit >= 2 * 6 && lit <= 2 * RED_FLASH_TICKS, `two short red flashes (${lit} ticks bright)`);
+  w.tick = starts[0] - 52;
+  assert.ok(flashLight(w) > 0.5 && isLit(w, 7, 6), 'a red flash lights the arena, as a white one does');
+  w.tick = starts[1] - 52;
+  assert.ok(redFlash(w) > 0.5, 'and again before the first overtime ring');
+  w.tick = starts[0] + 1;
+  w.falling.push({ cx: 1, cy: 1, landAt: w.tick + 20 });
+  assert.ok(lights(w).some((l) => l.red && l.x === 1 && l.y === 1), 'a falling block glows');
+  const lightOff = createWorld({ seed: 4, players: [{ colorId: 'gold' }, { colorId: 'blue' }], softDensity: 0 });
+  lightOff.tick = starts[0] - 52;
+  assert.equal(redFlash(lightOff), 0, 'only in the dark');
+}
+
+// the flashlight in Custom power-ups (the owner's ask, 28 November 2026): switched off, none; at Rare, none made sure of
+{
+  const s = { ...defaultSetup('gold'), map: 'blackout' as const, itemsOn: true };
+  const count = (cfg: ReturnType<typeof worldConfig>): number => [...createWorld(cfg).hidden.values()].filter((k) => k === 'torch').length;
+  assert.ok(count(worldConfig(s, 'gold', 3)) >= TORCH_SURE, 'on, at Normal: at least two');
+  s.itemOn = { ...s.itemOn, torch: false };
+  for (let seed = 1; seed <= 10; seed++) assert.equal(count(worldConfig(s, 'gold', seed)), 0, 'switched off: none');
+  s.itemOn = { ...s.itemOn, torch: true };
+  s.items = { ...s.items, torch: 1 };
+  assert.equal(worldConfig(s, 'gold', 3).torchSure, 0, 'Very rare: none made sure of');
+  assert.equal(worldConfig({ ...defaultSetup('gold'), map: 'blackout' }, 'gold', 3).torches, undefined, 'no custom mix: the usual');
 }

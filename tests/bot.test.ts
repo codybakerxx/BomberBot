@@ -6,7 +6,7 @@
  * No browser is involved. Run with: npm test
  */
 import assert from 'node:assert';
-import { createWorld, cloneWorld, step, World, PlayerInput, FLOOR, SOFT, HARD, FUSE_TICKS, FLAME_TICKS, CHAIN_TICKS, TICK_HZ, ROUND_TICKS, SHRINK_TICKS, blockLandTick, keptOpen } from '../src/sim';
+import { createWorld, cloneWorld, step, World, PlayerInput, FLOOR, SOFT, HARD, FUSE_TICKS, FLAME_TICKS, CHAIN_TICKS, TICK_HZ, ROUND_TICKS, SHRINK_TICKS, OVERTIME_TICKS, blockLandTick, keptOpen } from '../src/sim';
 import { BOT_LEVELS, LEVELS, BotLevel, createBot, botInput, dangerMap, hasDanger, previewBomb, blockLandsIn } from '../src/bot';
 
 const none: PlayerInput = { dir: 0, a: false, b: false };
@@ -243,10 +243,12 @@ for (const level of ['normal', 'hard'] as BotLevel[]) {
   const at = (x: number, y: number): number => y * w.w + x;
   assert.equal(blockLandsIn(w, at(1, 1)), blockLandTick(w, 0), 'the first block is due on the top-left corner');
   assert.equal(blockLandsIn(w, at(2, 3)), ROUND_TICKS + SHRINK_TICKS, 'the last just outside the 9 by 7 that stays open on Standard, 50 seconds after the timer reaches 0');
-  assert.equal(blockLandsIn(w, at(7, 6)), Infinity, 'none in the 9 by 7');
-  assert.equal(blockLandsIn(w, at(3, 3)), Infinity, 'its corners included (the third ring used to close it to a 7 by 5)');
-  assert.equal(blockLandsIn(w, at(4, 5)), Infinity);
-  assert.equal(blockLandsIn(w, at(5, 4)), Infinity);
+  // the 9 by 7 closes only in overtime (the owner's ask, 28 November 2026): its corner 30 s after the last
+  // block of the closing in, down to the 5 by 3 in the middle, where none ever falls
+  assert.equal(blockLandsIn(w, at(3, 3)), ROUND_TICKS + SHRINK_TICKS + OVERTIME_TICKS, 'its corner, 30 s later, in overtime');
+  assert.ok(blockLandsIn(w, at(4, 5)) > ROUND_TICKS + SHRINK_TICKS + OVERTIME_TICKS);
+  assert.equal(blockLandsIn(w, at(7, 6)), Infinity, 'none in the 5 by 3 in the middle');
+  assert.equal(blockLandsIn(w, at(5, 5)), Infinity);
   assert.equal(blockLandsIn(w, at(2, 2)), Infinity, 'none on a pillar');
   // at the start nothing is in sight; just before the timer reaches 0 the first tiles are, for a level that looks ahead
   assert.ok(!hasDanger(dangerMap(w, null, 0, [], LEVELS.hard.blockSight), at(1, 1)));
@@ -323,13 +325,12 @@ for (const level of ['hard'] as BotLevel[]) {
 // 20. the fight in the square. Once the blocks have fallen, Normal and Hard press: two of them left in the
 // square settle it. Beginner's settings are not touched.
 {
-  assert.equal(LEVELS.beginner.squareBold, false);
-  assert.ok(LEVELS.normal.squareBold && LEVELS.hard.squareBold);
+  assert.ok(LEVELS.beginner.squareBold && LEVELS.normal.squareBold && LEVELS.hard.squareBold, 'every level presses in the square (Beginner too since 28 November 2026)');
   /** two players in the square, bricks gone, every block fallen */
   const square = (seed = 6): World => {
     const w = createWorld({ seed, players: [{ colorId: 'gold' }, { colorId: 'blue' }], softDensity: 0 });
-    for (const i of w.shrinkOrder) w.tiles[i] = HARD;
-    w.shrinkNext = w.shrinkOrder.length;
+    for (const i of w.shrinkOrder.slice(0, w.shrinkMain)) w.tiles[i] = HARD;
+    w.shrinkNext = w.shrinkMain;
     w.tick = ROUND_TICKS + SHRINK_TICKS + 1;
     const [a, b] = w.players;
     a.x = 5; a.y = 5;
@@ -341,8 +342,10 @@ for (const level of ['hard'] as BotLevel[]) {
   // 22 and 21 of 40). Measured then, with the 7 by 5 and the 2.55 s fuse: Hard settles 21 of 24 within 90 s,
   // Normal 11 (Normal presses, but carefully: two of them can circle a long time). With the 2.58 s fuse
   // (27 November 2026) Hard settles 17 of these 24, but 60 of 80 arenas against 55 of 80 with the 2.55 s fuse
-  // (`experiments/square-fuse.ts`): the 24 moved by luck, so its floor is 16.
-  for (const [level, least] of [['normal', 8], ['hard', 16]] as [BotLevel, number][]) {
+  // (`experiments/square-fuse.ts`): the 24 moved by luck, so its floor is 16. With overtime (28 November 2026:
+  // the 9 by 7 closes ring by ring, the first 30 s after the last block) and Beginner pressing too, over 80
+  // arenas: Beginner settles 70 (22 of these 24), Normal 44 (31 before; 13 of 24), Hard 61 (60; 15 of 24).
+  for (const [level, least] of [['beginner', 18], ['normal', 11], ['hard', 14]] as [BotLevel, number][]) {
     let decided = 0;
     for (let seed = 1; seed <= 24; seed++) {
       const w = square(seed);

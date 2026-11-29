@@ -119,7 +119,7 @@ In the Factory (26 November 2026; docs/GAME-RULES.md › The Factory's conveyor 
 
 ## Pressing in the square
 
-Careful players in the open area (a 5 by 5 square when this was written, 7 by 5 since) can circle each other for minutes. So once the timer has run out and a Normal or Hard CPU player is standing in the square, it presses (`squareBold` in `LEVELS`, `emboldened` and `inSquare` in `src/bot.ts`). While it is there:
+Careful players in the open area (a 5 by 5 square when this was written, 7 by 5 since) can circle each other for minutes. So once the timer has run out and a CPU player is standing in the square, it presses (every level since 28 November 2026, when the owner asked that Beginners finish their fights there too; Normal and Hard only before) (`squareBold` in `LEVELS`, `emboldened` and `inSquare` in `src/bot.ts`). While it is there:
 
 - it bombs any player in line, every chance it gets, from any distance;
 - it uses every bomb it holds;
@@ -129,7 +129,9 @@ Careful players in the open area (a 5 by 5 square when this was written, 7 by 5 
 
 What does not change: it still needs a way out before it presses A, and it still plays the move forward on a copy of the world first. So it does not walk into its own blast, but it can now be shut in by a rival's bomb, which is the risk that ends rounds.
 
-It applies only while the bot itself is inside the square after 0:00. A bot still on its way in plays as it did. Beginner never presses.
+It applies only while the bot itself is inside the square after 0:00. A bot still on its way in plays as it did.
+
+Since 28 November 2026 the square also closes in **overtime** (docs/GAME-RULES.md › The timer and the falling blocks): its rings fall 30 s apart once the blocks have stopped, down to a strip in the middle. The CPU players need nothing new for it: the overtime blocks are in `shrinkOrder` with their times (`blockLandTick`), so they see them coming as they see any falling block, each level as far ahead as its `blockSight`, and move inward.
 
 ## As zombies
 
@@ -200,7 +202,7 @@ All of these are in the `LEVELS` table at the top of `src/bot.ts`. Times are in 
 | Leaves power-ups unburnt (`spareItems`) | no | no | yes |
 | Walks round a curse (`dodgeCurse`) | no | yes | yes |
 | Knows where blocks will fall (`blockSight`) | 0.9 s ahead | 2.5 s | 8 s |
-| Presses in the square after 0:00 (`squareBold`) | no | yes | yes |
+| Presses in the square after 0:00 (`squareBold`) | yes (since 28 November 2026) | yes | yes |
 | Randomness in choosing goals (`wobble`) | 0.6 | 0.3 | 0.05 |
 | Flies a laptop's plane when it can (`fly`) | 15% of chances | 45% | 90% |
 | Aims ahead of a moving rival (`lead`) | not at all | 40% of the way | all the way |
@@ -231,9 +233,11 @@ A round has no end of its own: the timer runs 1 minute 30, the blocks take 50 se
 
 | Level | Blasted itself | Shut in by a rival | Caught in a rival's blast | Under a block, early | Under a block, in the last 15 s of them | Won | Rounds drawn | Not decided | Decided after |
 |---|---|---|---|---|---|---|---|---|---|
-| Beginner | 0.0% | 0.8% | 38.8% | 0.0% | 2.1% | 2.5% | 0 of 60 | 54 of 60 | 101 s |
-| Normal | 0.0% | 30.8% | 41.7% | 0.4% | 2.9% | 23.3% | 3 of 60 | 1 of 60 | 156 s |
-| Hard | 0.0% | 21.3% | 50.4% | 0.0% | 0.0% | 21.7% | 0 of 60 | 8 of 60 | 145 s |
+| Beginner | 0.0% | 15.4% | 55.0% | 2.9% | 2.5% | 24.2% | 2 of 60 | 0 of 60 | 144 s |
+| Normal | 0.0% | 31.3% | 38.8% | 2.1% | 3.3% | 24.6% | 1 of 60 | 0 of 60 | 156 s |
+| Hard | 0.0% | 20.4% | 53.3% | 0.0% | 1.7% | 23.8% | 2 of 60 | 1 of 60 | 149 s |
+
+(28 November 2026, with **overtime** (the middle closing ring by ring, 30 s apart, once the blocks stop) and **Beginner pressing in the square** too. Rounds left going 2 minutes after the blocks stop: Beginner 0 of 60 (it was 56 the run before), Normal 0, Hard 1 (6). Beginners now win their rounds and go out to each other's blasts and squeezes (15.4% shut in by a rival, was 0.4%), the price of pressing. The run before, 26 November 2026, is in the note below.)
 
 (26 November 2026, with the decoy and the trip wire in every arena, and the CPU players stringing wires behind them, treating them as walls and going after decoys; every arena differs from before, as the power-up chances moved. Over the run (with the one of each below) 321 wires were strung, 354 decoys picked up, and no robot walked into a wire; in all the runs on all four maps, none did, after the wire guard (`wireGuard`). Within noise of the run before: Beginner 0.4%, 42.9%, 56 of 60 not decided; Normal 28.3%, 41.7%; Hard 26.7%, 45.4%, 6 of 60. 25 November 2026, late, after the CPU players learnt the ice: on Midnight they changed only where a blast catches a sliding bomb, and the Beginner row came out the same to the last figure, Normal and Hard within noise; it was Normal 27.9%, 42.1%; Hard 27.5%, 45.0%, 5 of 60 not decided. 25 November 2026, the evening, after try-outs stopped counting on the shield and a thrown bomb's landing counts one landing ahead of it: the Beginner and Normal rows came out the same as the day before to the last figure, and Hard within noise; it was 25.0%, 47.9%, 22.9% won, 5 of 60.)
 
@@ -252,20 +256,22 @@ A round has no end of its own: the timer runs 1 minute 30, the blocks take 50 se
 
 | Level | Won | Blasted | Under a block, early | Blasted itself | Rivals it blasted |
 |---|---|---|---|---|---|
-| Beginner | 1.7% | 93.9% | 1.7% | 0.0% | 1 |
-| Normal | 13.9% | 78.9% | 0.6% | 0.0% | 31 |
-| Hard | 78.3% | 17.8% | 0.0% | 0.0% | 264 |
+| Beginner | 2.2% | 95.6% | 0.6% | 0.0% | 7 |
+| Normal | 17.2% | 80.6% | 1.1% | 0.0% | 32 |
+| Hard | 80.0% | 18.3% | 0.6% | 0.0% | 255 |
 
-0 of 180 drawn, 11 left undecided (26 November 2026, with the decoy and the trip wire: Hard won 80.0% and 14 were undecided the day before; 25 November 2026, late, as above: Hard 75.0% the evening before; 25 November 2026, the evening, as above: within noise of the day before, 73.9% for Hard; 24 November 2026, the plane faster and turning tighter: Hard 77.2% the day before; 23 November 2026, Hard made more aggressive: it wins 77% of these rounds, was 39%; the run before gave 8 drawn, 39 undecided; 20 November 2026, the 9 by 7 on Standard: the bigger square leaves many more rounds going; with the 7 by 5 the same morning's arenas gave 6 drawn, 6 undecided; 19 November 2026, bricks at 80%: Normal won 35.6% and Hard 60.6% with bricks at 78% the same day, nothing in the CPU players changed between the two: a different set of arenas swings this table that much; with power-ups at 60%: 1 drawn, 3 undecided; with the slower plane just before: 3 and 4; with the first plane: 7 and 3; before the laptop: 4 and 5; with the 5 by 5 and the 2.5 s fuse: 5 drawn, 2 undecided) (it was 27 before they pressed in the square). The levels are well apart: each wins far more and blasts far more rivals than the one below.
+1 of 180 drawn, 0 left undecided (28 November 2026, with overtime and Beginner pressing; the run before: Beginner 1.7%, Normal 13.9%, Hard 78.3%, 0 drawn and 11 undecided; 26 November 2026, with the decoy and the trip wire: Hard won 80.0% and 14 were undecided the day before; 25 November 2026, late, as above: Hard 75.0% the evening before; 25 November 2026, the evening, as above: within noise of the day before, 73.9% for Hard; 24 November 2026, the plane faster and turning tighter: Hard 77.2% the day before; 23 November 2026, Hard made more aggressive: it wins 77% of these rounds, was 39%; the run before gave 8 drawn, 39 undecided; 20 November 2026, the 9 by 7 on Standard: the bigger square leaves many more rounds going; with the 7 by 5 the same morning's arenas gave 6 drawn, 6 undecided; 19 November 2026, bricks at 80%: Normal won 35.6% and Hard 60.6% with bricks at 78% the same day, nothing in the CPU players changed between the two: a different set of arenas swings this table that much; with power-ups at 60%: 1 drawn, 3 undecided; with the slower plane just before: 3 and 4; with the first plane: 7 and 3; before the laptop: 4 and 5; with the 5 by 5 and the 2.5 s fuse: 5 drawn, 2 undecided) (it was 27 before they pressed in the square). The levels are well apart: each wins far more and blasts far more rivals than the one below.
 
 **One against one** (`cpu-matches.ts duel`, 60 rounds each, the two taking each corner in turn, the whole round with the timer and the falling blocks; the last columns are what the first-named player did with its kit, a round on average):
 
 | Pairing | Won | Lost | Won by a blast | Before 0:00 | Time to win | Drawn | Not decided | Blasted itself | Bombs | Most out at once | Kicks | Throws | Flights |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Hard v Beginner | 60 | 0 | 59 | 49 | 68 s | 0 | 0 | 0 | 40 | 5.1 | 0.3 | 12.5 | 0.5 |
-| Hard v Normal | 52 | 5 | 43 | 23 | 95 s | 0 | 3 | 0 | 80 | 5.3 | 1.8 | 43.2 | 0.5 |
-| Hard v Hard | 31 | 26 | 23 | 11 | 117 s | 0 | 3 | 0 | 84 | 4.7 | 1.7 | 50.7 | 0.5 |
-| Normal v Beginner | 39 | 1 | 31 | 6 | 130 s | 0 | 20 | 0 | 70 | 3.2 | 0.0 | 0 | 0.6 |
+| Hard v Beginner | 60 | 0 | 56 | 49 | 69 s | 0 | 0 | 0 | 40 | 5.0 | 0.5 | 11.8 | 0.5 |
+| Hard v Normal | 53 | 7 | 44 | 22 | 100 s | 0 | 0 | 0 | 68 | 5.2 | 1.7 | 29.7 | 0.5 |
+| Hard v Hard | 23 | 31 | 15 | 7 | 126 s | 2 | 4 | 0 | 84 | 4.5 | 1.9 | 50.6 | 0.5 |
+| Normal v Beginner | 46 | 13 | 29 | 7 | 127 s | 1 | 0 | 0 | 46 | 3.3 | 0.1 | 0 | 0.7 |
+
+(28 November 2026, with overtime and Beginner pressing, and the throw pause of 0.15 s: no round of Normal v Beginner left undecided (20 before), but the pressing Beginner now wins 13 of them (1). The run before is the 26 November note below: Hard v Beginner 60 to 0, Hard v Normal 52 to 5, Hard v Hard 31 to 26, Normal v Beginner 39 to 1.)
 
 (26 November 2026, with the decoy and the trip wire: within noise of the day before, which was Hard v Beginner 59 to 1, 52 before 0:00; Hard v Normal 48 to 11; Hard v Hard 30 to 27; Normal v Beginner 42 to 4, 14 not decided. 25 November 2026, late, as above: Hard v Normal 45 to 11 and Hard v Hard 33 to 26 the evening before; 25 November 2026, the evening, as above; within noise of 24 November, when the plane was made faster and turning tighter: Hard v Normal 49 won, 10 lost; Hard v Hard 33 and 25.)
 
@@ -275,9 +281,11 @@ Before Hard was made more aggressive (23 November 2026, 40 rounds each): Hard v 
 
 | Three of | Blasted the player | Average time | A block got the player | The player won | Not decided | CPU players that blasted themselves |
 |---|---|---|---|---|---|---|
-| Beginner | 28 of 80 | 75 s | 5 of 80 | 4 of 80 | 70 of 80 | 0 |
-| Normal | 62 of 80 | 127 s | 8 of 80 | 1 of 80 | 12 of 80 | 0 |
-| Hard | 79 of 80 | 49 s | 1 of 80 | 0 of 80 | 8 of 80 | 0 |
+| Beginner | 51 of 80 | 111 s | 0 of 80 | 29 of 80 | 0 of 80 | 0 |
+| Normal | 57 of 80 | 103 s | 14 of 80 | 9 of 80 | 0 of 80 | 0 |
+| Hard | 80 of 80 | 50 s | 0 of 80 | 0 of 80 | 6 of 80 | 0 |
+
+(28 November 2026, with overtime and Beginner pressing. Three Beginners now settle every round, and the stand-in, a Beginner too, wins 29 of them: it presses as well. The 6 not decided among three Hards after they got the player: two of them can end up on one tile of the last strip, dodging each other's bombs together (the To do list). The run before, 26 November 2026: Beginner 28 got the player, 70 not decided; Normal 62, 12; Hard 79, 8.)
 
 (26 November 2026, with the decoy and the trip wire; the day before: Beginner 34, Normal 62, Hard 79 in 46 s, 5 not decided.)
 
@@ -293,9 +301,11 @@ This table is noisy, and the stand-in is not a person. Read it loosely.
 
 | Level | Blasted itself | Caught by a block | In the square at the end |
 |---|---|---|---|
-| Beginner | 0 of 40 | 1 of 40 | 39 of 40 |
-| Normal | 0 of 40 | 0 of 40 | 40 of 40 |
+| Beginner | 0 of 40 | 5 of 40 | 35 of 40 |
+| Normal | 0 of 40 | 2 of 40 | 38 of 40 |
 | Hard | 0 of 40 | 0 of 40 | 40 of 40 |
+
+(28 November 2026. The same run on the code of that morning gave Beginner 2, Normal 2, Hard 0 caught: Normal and Hard as before, and three more Beginners caught by a block since they press in the square, which sends them after the bricks in it and out onto the last ring with a bomb behind them, looking under a second ahead for blocks. Part of being easy; to be watched in play.)
 
 (20 November 2026, the 9 by 7 on Standard: no Beginner caught, as the third ring no longer falls; 19 November 2026, bricks at 80%: Beginner 3; with bricks at 78% and power-ups at 60%, Beginner 2; with the laptop the day before, Beginner 1; before the laptop: Beginner 4, Normal 1, Hard 1 caught. The arenas differ each time the chances move.) The Normal and Hard caught in the run before the laptop (with the 2.55 s fuse; 0 of 40 just before it) were replayed: each was standing still on a tile of the edge rings, shut in a pocket of bricks with no safe way to bomb out (the known gap, below), when a block landed on it. Over 120 arenas the old and new fuse give the same: Normal and Hard 1 of 120 each, Beginner 5 and 7 of 120. The 40 arenas here simply took in those cases this time.
 
@@ -303,9 +313,11 @@ This table is noisy, and the stand-in is not a person. Read it loosely.
 
 | Level | Blasted itself | Got the other player | Average time |
 |---|---|---|---|
-| Beginner | 0 of 40 | 21 of 40 | 112 s |
-| Normal | 0 of 40 | 40 of 40 | 106 s |
-| Hard | 0 of 40 | 40 of 40 | 55 s (76 s before 23 November 2026) |
+| Beginner | 0 of 40 | 29 of 40 | 120 s |
+| Normal | 0 of 40 | 40 of 40 | 107 s |
+| Hard | 0 of 40 | 40 of 40 | 53 s (76 s before 23 November 2026) |
+
+(28 November 2026; no timer, so overtime plays no part: the run before was Beginner 21, Normal 40 in 106 s, Hard 40 in 55 s.)
 
 (26 November 2026, with the decoy and the trip wire: Beginner 25, Normal 39 the day before. A first try had Hard miss 3 of 40: it strung a wire behind it into a dead end of bricks and stood there, unable to bomb its way on without a way out of its own blast; since then it needs room beyond, `WIRE_ROOM`.)
 
@@ -324,6 +336,8 @@ Most of that time is spent digging through bricks from one corner to the other. 
 
 (25 November 2026, the evening, before the decoy and the trip wire: four Beginners 41.7% caught, 50 of 60 not decided; Normals 32.5%, 38.8%; Hards 18.3%, 54.2%, 3 of 60; one of each, Hard won 81.7%; against the stand-in 80 of 80 in 47 s, Normals 62, Beginners 31; alone with a still player 33, 39, 40; one against one 58 to 2, 53 to 7, 35 to 23, and Normal beat Beginner 39 to 4.)
 
+(28 November 2026, with overtime and Beginner pressing: four of a level, blasted itself 0 for every level, not decided 0, 0 and 2 of 60 (48, 0 and 7 before); one of each, Hard won 85.0%, Normal 10.0%, Beginner 4.4%, 1 drawn, none undecided; 3 robots hit by a train.)
+
 A train hits a CPU player now and then: 18 robots in all of these runs together, a few hundred rounds (not replayed to see why). (Run again the same night with the CPU players' ice changes, which touch every map only where a blast catches a sliding bomb: blasted itself still 0 in every run.)
 
 **On Frozen Lake** (26 November 2026, after the ice was made more slippery, with the decoy and the trip wire, `ICE=1` in front of each run: ice in every arena, Standard size, otherwise as above):
@@ -341,6 +355,8 @@ A train hits a CPU player now and then: 18 robots in all of these runs together,
 
 (On the first, less slippery ice, 25 November 2026: four Beginners 49.2% caught, 40 of 60 not decided; Normals 23.8%, 46.7%, 5 of 60; Hards 23.3%, 50.4%, 2 of 60; one of each, Hard won 87.8%, Normal 8.9%, Beginner 1.7%; against the stand-in 79 of 80 in 54 s, Normals 61, Beginners 37; alone with a still player 23, 40, 40 in 128, 102 and 56 s; one against one 60 to 0, 47 to 12, 32 to 28, and Normal beat Beginner 49 to 4.)
 
+(28 November 2026, with overtime and Beginner pressing: four of a level, blasted itself 0 for every level, not decided 0 of 60 each (35, 10 and 1 before); one of each, Hard won 86.7%, Normal 11.7%, Beginner 0.0%, 2 drawn, 1 undecided.)
+
 Rounds on ice come out much as on Midnight. Normal against a Beginner left more rounds undecided than on the first ice (19 of 60, was 7; 8 with the decoy and the trip wire; not replayed to see why). Eight Hards think in 0.25 ms a tick on average on ice (0.33 on Midnight, measured the same run), the slowest tick about 17 to 19 ms on both (this machine; measured again 26 November 2026 with the slipperier ice).
 
 **In the Factory** (26 November 2026, with the decoy and the trip wire, `BELTS=1` in front of each run: the four conveyor belts in every arena, Standard size, otherwise as above):
@@ -356,11 +372,15 @@ Rounds on ice come out much as on Midnight. Normal against a Beginner left more 
 
 (The same day, before the decoy and the trip wire: four Beginners 38.8% caught, 48 of 60 not decided; Normals 19.2%, 53.8%; Hards 20.8%, 54.2%, 1 of 60; one of each, Hard won 82.8%; against the stand-in 80 of 80 in 48 s, Normals 76, Beginners 33; alone with a still player 21, 40, 40; one against one 59 to 1, 58 to 2, 33 to 26, and Normal beat Beginner 51 to 5. A Normal alone with a still player got it 36 times of 40 against 39 with the drop check that waits for the belt switched off; on 60 other arenas both missed 3: it is the arenas, not the check.)
 
+(28 November 2026, with overtime and Beginner pressing: four of a level, blasted itself 0 for every level, not decided 0, 0 and 2 of 60 (53, 2 and 5 before); one of each, Hard won 80.0%, Normal 16.7%, Beginner 2.8%, 1 drawn, none undecided. On Blackout (`DARK=1`) the same day: blasted itself 0 everywhere, not decided 0, 0 and 1 of 60; one of each, Hard won 79.4%.)
+
 Rounds in the Factory come out much as on the other maps. Eight Hards think in 0.66 ms a tick on average there (0.32 on Midnight, measured the same run), the slowest tick about 33 ms (22 on Midnight; this machine): following bombs along the belts is remembered for the rest of each tick (`foreseen`), which took it down from twice that.
 
 ### What the replays have caught
 
 The "blasted itself" column is only worth anything because every case that lands in it is replayed. So far:
+
+- **Rival bombs that burn out just in time (28 November 2026).** Four bots under "blasted itself": two on the Wild West (seeds 33 and 37, four Hards) and two against the stand-in (seeds 43 and 53, Hards). Replayed, each dropped a bomb with a way out, and a rival then threw a bomb into that way (on seed 37 its blast set off a barrel of TNT down the bot's column as well); the rival's blast held the bot in, then burned out half a second or so before the bot's own went off, too late to walk clear. The script only counted rival bombs still lying there or still burning. It now counts a rival's that went off within the last second too (`recent`, `RECENT` 60 ticks in `cpu-matches.ts`), still only one that came to rest after the bot dropped its own. Seed 37 was there before that day's changes (and before the throw pause); 33 and 53 came with the throw pause, which moves every later throw; 43 with overtime (in its second ring).
 
 - **The first version** checked only that a bomb left a way out. With four bots in the arena about one in five went out to its own bomb, each time because a rival then bombed the way out. That is what `guard` was added for.
 - **The narrow test.** The first test for "shut in by a rival" (a rival's bomb on or next to the bot's tile) left four cases under "blasted itself". All four were a rival's later bomb, further off. The test was widened.

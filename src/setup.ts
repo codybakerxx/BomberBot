@@ -12,7 +12,7 @@
 import { DANCES, readDance, type DanceId } from './dances';
 import { BotLevel, BOT_LEVELS } from './bot';
 import { KeyMap, PadMap, defaultKeys, defaultPad, readKeys, readPad } from './bindings';
-import { ItemKind, SURE_KINDS, ITEM_CHANCE, ITEM_SHARE, ITEM_WEIGHT, itemMix, MAX_BOMBS, MAX_FIRE, MAX_LIVES, MAX_SPEED_ITEMS, SOFT_DENSITY, START_FIRE, TICK_HZ, WorldConfig } from './sim';
+import { ItemKind, SURE_KINDS, TORCH_SURE, ITEM_CHANCE, ITEM_SHARE, ITEM_WEIGHT, itemMix, MAX_BOMBS, MAX_FIRE, MAX_LIVES, MAX_SPEED_ITEMS, SOFT_DENSITY, START_FIRE, TICK_HZ, WorldConfig } from './sim';
 
 // ---------------------------------------------------------------- the match
 
@@ -145,6 +145,10 @@ export const ITEM_NAMES: [ItemKind, string, string][] = [
   ['decoy', 'Decoy', 'Two copies of you copy your moves for 15 s'],
   ['wire', 'Trip wire', 'B strings it between two blocks: walking into it blasts the lane'],
 ];
+/** Every kind with a block in Custom power-ups: the usual mix, then the flashlight. */
+export const CUSTOM_KINDS: ItemKind[] = [...ITEM_CHANCE.map(([k]) => k), 'torch'];
+/** The flashlight, in Custom power-ups (the owner's ask, 28 November 2026): Blackout's own, so not in the usual mix or the Key's list. */
+export const TORCH_NAME: [ItemKind, string, string] = ['torch', 'Flashlight', 'Blackout only: lights 3 tiles round you for 15 s'];
 
 /** Round lengths the timer can be set to: 30 seconds to 5 minutes, in steps of 15 seconds. */
 export const ROUND_MIN = 30;
@@ -639,7 +643,7 @@ export function defaultSetup(myColor: string): MatchSetup {
     startSpeed: 0,
     itemShare: ITEM_SHARE_DEFAULT,
     itemsOn: false,
-    items: { bomb: ITEM_NORMAL, fire: ITEM_NORMAL, speed: ITEM_NORMAL, kick: ITEM_NORMAL, grab: ITEM_NORMAL, shield: ITEM_NORMAL, curse: ITEM_NORMAL, laptop: ITEM_NORMAL, decoy: ITEM_NORMAL, wire: ITEM_NORMAL, torch: ITEM_NORMAL }, // (the flashlight: Blackout's own, not in Custom power-ups)
+    items: { bomb: ITEM_NORMAL, fire: ITEM_NORMAL, speed: ITEM_NORMAL, kick: ITEM_NORMAL, grab: ITEM_NORMAL, shield: ITEM_NORMAL, curse: ITEM_NORMAL, laptop: ITEM_NORMAL, decoy: ITEM_NORMAL, wire: ITEM_NORMAL, torch: ITEM_NORMAL }, // (the flashlight: Blackout's own, in Custom power-ups since 28 November 2026)
     itemOn: { bomb: true, fire: true, speed: true, kick: true, grab: true, shield: true, curse: true, laptop: true, decoy: true, wire: true, torch: true },
     lives: 1,
     afterlife: 'watch', // watching is the standard: Post-Mortem Behavior off (the owner's call)
@@ -900,7 +904,9 @@ export function worldConfig(s: MatchSetup, myColor: string, seed: number, guests
     // the Factory's conveyor belts (the owner's design, 26 November 2026)
     ...(s.map === 'factory' ? { belts: true } : {}),
     // Blackout: pitch black, with the flash and the flashlight (the owner's design, 27 November 2026)
-    ...(s.map === 'blackout' ? { dark: true } : {}),
+    // (the flashlight in Custom power-ups, the owner's ask, 28 November 2026: switched off, none; at Rare or
+    // Very rare, none made sure of, like any kind)
+    ...(s.map === 'blackout' ? { dark: true, ...(s.itemsOn ? { torches: s.itemOn.torch === false ? 0 : ITEM_AMOUNTS[s.items.torch].times, torchSure: s.itemOn.torch !== false && s.items.torch >= ITEM_NORMAL ? TORCH_SURE : 0 } : {}) } : {}),
   };
 }
 
@@ -985,13 +991,13 @@ export function readSetup(raw: unknown, myColor: string, colorIds: string[]): Ma
   if (r.items && typeof r.items === 'object') {
     // (saved before Very rare, version 7 and below: Off, Rare, Normal, Lots were steps 0 to 3)
     const before = typeof r.v !== 'number' || r.v < 8;
-    for (const [k] of ITEM_CHANCE) {
+    for (const k of CUSTOM_KINDS) {
       const v = clampInt((r.items as Record<string, unknown>)[k], 0, ITEM_AMOUNTS.length - 1, ITEM_NORMAL);
       out.items[k] = before && v > 0 ? Math.min(ITEM_AMOUNTS.length - 1, v + 1) : v;
     }
   }
   if (r.itemOn && typeof r.itemOn === 'object') {
-    for (const [k] of ITEM_CHANCE) if (typeof (r.itemOn as Record<string, unknown>)[k] === 'boolean') out.itemOn[k] = (r.itemOn as Record<string, boolean>)[k];
+    for (const k of CUSTOM_KINDS) if (typeof (r.itemOn as Record<string, unknown>)[k] === 'boolean') out.itemOn[k] = (r.itemOn as Record<string, boolean>)[k];
   }
   // (a kind saved at Off, before each had its own switch, is switched off at the usual amount; the extra bomb
   // and the flame have no switch, and are always on)

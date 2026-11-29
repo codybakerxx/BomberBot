@@ -127,7 +127,7 @@ const WIRE_BLAST = -5;
 /** With TNT_BLAST: who set the barrel off (-1 if nobody); with WIRE_BLAST, whose trip wire it was. */
 let tntBy = -1;
 /** true once this round's "blocks are falling" warning has sounded */
-let hurried = false;
+let hurried = -1; // (the last stage of falling blocks whose start was sounded: 0 at 0:00, then each overtime ring)
 /** the angel tip has been shown this match (it says how angels play, the first time someone here is one) */
 let angelTipShown = false;
 /** the first laptop picked up here in a match gets a tip saying what it does */
@@ -300,7 +300,7 @@ function newWorld(): void {
   bubbles.clear();
   bots = matchCpus().map((c, i) => createBot(i + 1 + guests.length, c.level, seed));
   blastedBy = -1;
-  hurried = false;
+  hurried = -1;
   counted = false;
   decidedAt = -1;
   scoreKey = '';
@@ -1021,8 +1021,9 @@ function advance(inputs: (PlayerInput | undefined)[]): void {
     showTip(couch() ? `${nameOf(firstAngel)}: an angel! Slide the wall, hold A to throw` : 'You are an angel! Slide the wall, hold A to throw');
   }
   // the moment the first block starts to fall
-  if (world.shrinkNext === 1 && world.falling.length === 1 && !hurried) {
-    hurried = true;
+  const stage = world.falling.length ? [0, ...world.shrinkRings].indexOf(world.shrinkNext - 1) : -1;
+  if (stage > hurried) {
+    hurried = stage;
     sfx.hurry();
   }
 
@@ -1163,7 +1164,7 @@ function winShow(winner: number, match: boolean): Show | null {
   if (couch()) {
     const p = world.players[winner];
     const name = (winner === 0 ? myName || botName(colorById(p.colorId)) : botName(colorById(p.colorId))).toUpperCase();
-    return banner(match ? [name, 'WINS!'] : ['ROUND TO', name], colorById(p.colorId).glow);
+    return banner(match ? [name, 'WINS!'] : [name, 'TAKES THE ROUND'], colorById(p.colorId).glow); // (the owner's words, 28 November 2026; it was ROUND TO / VOLT)
   }
   return match ? YOU_WON : banner(['ROUND WON!']);
 }
@@ -2340,7 +2341,7 @@ function onRound(w: World, s: Seat[], score: Score, fresh: boolean): void {
   }
   if (fresh && roundNo <= 1) angelTipShown = laptopTipShown = decoyTipShown = wireTipShown = torchTipShown = false; // a new match
   blastedBy = -1;
-  hurried = false;
+  hurried = -1;
   overShown = false;
   counted = !!w.over;
   decidedAt = w.over ? clock : -1;

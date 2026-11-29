@@ -48,6 +48,10 @@ import {
   SHRINK_TICKS,
   FALL_TICKS,
   blockLandTick,
+  stageStarts,
+  lastSize,
+  OVERTIME_TICKS,
+  OVERTIME_PACE,
   ticksLeft,
   playerSpeed,
   tileAt,
@@ -975,8 +979,17 @@ for (let seed = 1; seed <= 40; seed++) {
     // two whole rings (44 and 18 blocks), and that is all: on Standard they leave the 9 by 7 that stays open,
     // a clean rectangle (the owner's ask, 20 November 2026; a third ring of 28 used to close it to a 7 by 5
     // with pillars at its corners, and before that four more blocks to a 5 by 5)
-    assert.equal(xy.length, 62);
+    assert.equal(w.shrinkMain, 62);
     assert.deepEqual(xy[61], [2, 3], 'the last block closes the second ring, just outside the 9 by 7');
+    // then overtime (the owner's ask, 28 November 2026): the 9 by 7's own rings, 28 blocks, then 10 (that ring
+    // has pillars on its edges), leaving 5 by 3 in the middle that no block ever falls on (a 3 by 1 there would
+    // be one tile between two pillars, as the middle row is a row of pillars on Standard)
+    assert.deepEqual(w.shrinkRings, [62, 90]);
+    assert.deepEqual(lastSize(w.w, w.h), [5, 3]);
+    assert.deepEqual(lastSize(13, 11), [3, 1], 'Mini ends on 3 by 1');
+    assert.equal(xy.length, 100);
+    assert.deepEqual(xy[62], [3, 3], 'overtime starts at the top-left corner of the 9 by 7');
+    for (let y = 5; y <= 7; y++) for (let x = 5; x <= 9; x++) assert.ok(!w.shrinkOrder.includes(y * w.w + x), `no block ever falls on ${x},${y}`);
     assert.equal(new Set(w.shrinkOrder).size, w.shrinkOrder.length, 'each once');
     // the area left open: 9 by 7 in the middle, columns 3 to 11 and rows 3 to 9, its edges open rows and columns
     assert.equal(KEEP_OPEN_W, 7);
@@ -986,7 +999,7 @@ for (let seed = 1; seed <= 40; seed++) {
       for (let x = 1; x < w.w - 1; x++) {
         const inside = x >= 3 && x <= 11 && y >= 3 && y <= 9;
         assert.equal(keptOpen(w.w, w.h, y * w.w + x), inside);
-        if (inside) assert.ok(!w.shrinkOrder.includes(y * w.w + x), `no block ever falls on ${x},${y}`);
+        if (inside) assert.ok(w.shrinkOrder.indexOf(y * w.w + x) < 0 || w.shrinkOrder.indexOf(y * w.w + x) >= w.shrinkMain, `no block falls on ${x},${y} before overtime`);
       }
     }
   }
@@ -995,7 +1008,7 @@ for (let seed = 1; seed <= 40; seed++) {
   {
     const w = timed();
     const before = hard(w);
-    const n = w.shrinkOrder.length;
+    const n = w.shrinkMain;
     assert.equal(blockLandTick(w, 0), ROUND_TICKS + FALL_TICKS, 'the first block starts to fall at 0:00, so it lands a fall later');
     assert.equal(blockLandTick(w, n - 1), ROUND_TICKS + SHRINK_TICKS, 'the last block lands 50 seconds after 0:00');
     for (let k = 1; k < n; k++) {
@@ -1040,8 +1053,27 @@ for (let seed = 1; seed <= 40; seed++) {
     const solid = hard(w);
     run(w, 10 * TICK_HZ, none);
     assert.equal(ticksLeft(w), 0, 'the timer stays at 0');
-    assert.equal(hard(w), solid, 'and no more blocks fall');
+    assert.equal(hard(w), solid, 'and no more blocks fall for now');
     assert.ok(p.alive && !w.over, 'the round goes on');
+    // overtime (the owner's ask, 28 November 2026): 30 s after the last block, the 9 by 7's outer ring falls, a
+    // block every 0.2 s; 30 s after that ring, the next; and so on down to 5 by 3 here
+    const last = blockLandTick(w, w.shrinkMain - 1);
+    assert.equal(blockLandTick(w, w.shrinkMain), last + OVERTIME_TICKS, 'the first overtime block lands 30 s after the last one');
+    assert.equal(blockLandTick(w, w.shrinkMain + 1) - blockLandTick(w, w.shrinkMain), OVERTIME_PACE);
+    const ringEnd = blockLandTick(w, w.shrinkRings[1] - 1);
+    assert.equal(blockLandTick(w, w.shrinkRings[1]), ringEnd + OVERTIME_TICKS, 'the next ring 30 s after');
+    assert.deepEqual(stageStarts(w), [ROUND_TICKS, ...w.shrinkRings.map((k) => blockLandTick(w, k) - FALL_TICKS)], 'blocks start after a quiet spell four times: at 0:00 and each overtime ring');
+    p.x = 7;
+    p.y = 5; // (in the 5 by 3 that is left)
+    run(w, blockLandTick(w, w.shrinkOrder.length - 1) - w.tick + 1, none);
+    for (let i = 0; i < w.tiles.length; i++) {
+      const x = i % w.w;
+      const y = Math.floor(i / w.w);
+      const strip = y >= 5 && y <= 7 && x >= 5 && x <= 9;
+      if (strip) assert.equal(w.tiles[i] === HARD, x % 2 === 0 && y % 2 === 0, 'the 5 by 3 in the middle stays as it was, its two pillars and the rest');
+      else assert.equal(w.tiles[i], HARD, 'everything else is solid');
+    }
+    assert.ok(p.alive, 'a robot in the strip is still in');
   }
   // what a landing block does to what is on its tile
   {
@@ -1199,7 +1231,8 @@ for (let seed = 1; seed <= 40; seed++) {
     assert.equal(big.h, rows + 2);
     assert.deepEqual(big.players.map((p) => [p.x, p.y]), [[1, 1], [cols, rows], [cols, 1], [1, rows]]);
     assert.ok(big.shrinkOrder.length > 0);
-    assert.ok(big.shrinkOrder.every((i) => !keptOpen(big.w, big.h, i)));
+    assert.ok(big.shrinkOrder.slice(0, big.shrinkMain).every((i) => !keptOpen(big.w, big.h, i)));
+    assert.ok(big.shrinkOrder.slice(big.shrinkMain).every((i) => keptOpen(big.w, big.h, i)), 'then only the middle, in overtime');
   }
   // every size, with four players and grown for eight, ends on a clean rectangle: its edges are open rows and
   // columns, never pillars (the owner's ask, 20 November 2026); 7 by 5 or 9 by 7

@@ -12,7 +12,7 @@
  * - drawTorchIcon: the flashlight for the menu's Key; drawTorchHeld: one in a robot's hand
  * Sizes are in tiles (T), as in render.ts.
  */
-import { World, flashLight, lights } from './sim';
+import { World, flashLight, lights, redFlash } from './sim';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -180,7 +180,11 @@ const SHADE_SCALE = 0.5;
  */
 export function drawDark(ctx: Ctx, world: World, T: number, time: number): void {
   const dark = 1 - flashLight(world);
-  if (dark <= 0.001) return;
+  const red = redFlash(world);
+  if (dark <= 0.001) {
+    if (red > 0) redWash(ctx, world.w * T, world.h * T, red);
+    return;
+  }
   const m = ctx.getTransform();
   const q = Math.max(0.25, Math.hypot(m.a, m.b) * SHADE_SCALE);
   const W = world.w * T;
@@ -218,6 +222,19 @@ export function drawDark(ctx: Ctx, world: World, T: number, time: number): void 
   ctx.drawImage(shade, 0, 0, cw, ch, 0, 0, W, H);
   // a flashlight's light is a little warm
   ctx.globalCompositeOperation = 'lighter';
+  // the warning before blocks fall: the arena washed red; and a falling block glowing red over its tile
+  if (red > 0) redWash(ctx, W, H, red);
+  for (const l of ls) {
+    if (!l.red) continue;
+    const x = (l.x + 0.5) * T;
+    const y = (l.y + 0.5) * T;
+    const R = l.r * T * (1 + 0.08 * Math.sin(time * 14));
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, R);
+    glow.addColorStop(0, `rgba(255,50,40,${0.5 * dark})`);
+    glow.addColorStop(1, 'rgba(255,50,40,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - R, y - R, R * 2, R * 2);
+  }
   for (const l of ls) {
     if (l.r < 2.5) continue;
     const x = (l.x + 0.5) * T;
@@ -229,6 +246,15 @@ export function drawDark(ctx: Ctx, world: World, T: number, time: number): void 
     ctx.fillStyle = warm;
     ctx.fillRect(x - R, y - R, R * 2, R * 2);
   }
+  ctx.restore();
+}
+
+/** The red warning before blocks start to fall, over the whole arena. */
+function redWash(ctx: Ctx, W: number, H: number, red: number): void {
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = `rgba(255,36,28,${0.3 * red})`;
+  ctx.fillRect(0, 0, W, H);
   ctx.restore();
 }
 

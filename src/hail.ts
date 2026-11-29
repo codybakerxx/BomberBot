@@ -411,7 +411,10 @@ function playShow(show: Show, cast: HailCast, hooks: HailHooks): () => void {
     // as big as fits: the wider line 92% of the screen across, and not too tall
     const at = (px: number): string => `700 ${px}px "Chakra Petch", "Trebuchet MS", system-ui, sans-serif`;
     ctx.font = at(100);
-    const widest = Math.max(...LINES.map((l) => ctx.measureText(l).width * (1 + 0.04 * l.length / 4)));
+    // (a short banner, VOLT / WINS! or DRAW!, is sized as if it were YOU WON!, so it is no bigger than that one:
+    // Claude's pick, the owner's call to make, 28 November 2026)
+    const lines = show.stage ? LINES : [...LINES, YOU_WON.lines[0]];
+    const widest = Math.max(...lines.map((l) => ctx.measureText(l).width * (1 + 0.04 * l.length / 4)));
     const fs = Math.round(Math.min((100 * W * (show.stage ? 0.92 : 0.8)) / widest, H * (wide ? 0.15 : 0.11), 120));
     ctx.font = at(fs);
     ctx.textBaseline = 'alphabetic';

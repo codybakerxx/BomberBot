@@ -199,13 +199,14 @@ Each brick hides at most one power-up. You pick one up by standing on its tile. 
 
 ## The timer and the falling blocks
 
-*`fallBlocks`, `blockLandTick`, `spiral` and `keptOpen` in sim.ts*
+*`fallBlocks`, `blockLandTick`, `spiral`, `keptOpen`, `shrinkPlan` and `lastSize` in sim.ts*
 
 The timer at the top counts down **1 minute 30 seconds**. (It was 2 minutes at first. The length will be a choice later; for now it is fixed.) A round has three parts:
 
 1. **While the timer runs** nothing falls. The timer is white, turns amber for the last 30 seconds as a warning, and red for the last 10.
 2. **When it reaches 0:00 the blocks start to fall.** It stays at 0:00, in red. The blocks take 50 seconds.
-3. **Then the blocks stop**, and whoever is left fights on in the open area in the middle until someone wins. The round has no time limit.
+3. **Then the blocks stop**, and whoever is left fights on in the open area in the middle until someone wins.
+4. **Overtime** (the owner's ask, 28 November 2026: two careful players could circle each other there for a long time): 30 seconds after the last block has landed, if nobody has won yet, the open area's outer ring falls too, round it clockwise from its top-left corner, a block every 0.2 s (`OVERTIME_TICKS`, `OVERTIME_PACE`). 30 seconds after that ring, the next one, and so on, until only a strip of 3 by 1 is left in the middle (Mini and Big), or a 5 by 3 with its two pillars where the middle row is a row of pillars and a 3 by 1 would be one tile between two of them (Standard, and Big grown for eight) (`LAST_OPEN_W`, `LAST_OPEN_H`, `lastSize`). On Standard that is two overtime rings, of 28 blocks and 10; on Mini two, of 20 and 6. The warning sound plays as each ring starts, and on Blackout the red flashes too. Everyone on one team (`World.coop`) still wins once the closing in is over: overtime is for settling a fight.
 
 How the blocks fall:
 
@@ -349,7 +350,9 @@ The numbers are Claude's, to be play-tested.
 - **Pitch black.** The map is drawn (black and white checks, mirror-chrome pyramid studs for solid blocks, black marble with fine white veins to break) but nothing shows unless it is lit. No robot glows, yours included (the owner's pick).
 - **The flash:** the lights are on as the round starts and go out over its first 1.5 s; then every **3 seconds** a flash lights the whole arena for **0.8 seconds** (`FLASH_EVERY`, `FLASH_TICKS`; the owner's ask, 28 November 2026: it was every 8 s for half a second at first, then every 5 s for 0.7 s), with a crack and a buzz (sound `flash`, group Blackout). Once the round is decided the lights come back on.
 - **What lights the dark:** a flashlight (3 tiles round its robot), every bomb and its burning fuse (`BOMB_GLOW` 1.2 tiles), every blast (`FLAME_GLOW` 1.6 tiles), and a flashlight lying on the floor (a faint glow, so it can be found). The planes fly over the dark, so their pilots can steer.
-- **Flashlight** (power-up, Blackout only): lights **3 tiles** round you for **15 seconds** (`TORCH_REACH`, `TORCH_TICKS`); another one starts the 15 s again. A brick hides one 4% of the time on top of the usual mix (`TORCH_CHANCE`, as far as there is room), and every arena has at least two (`TORCH_SURE`), unless Power-up density is 0%. Not in Custom power-ups. A one-line tip the first time.
+- **Falling blocks in the dark** (the owner's ask, 28 November 2026: a warning light, a red flash right before they start): in the second before the blocks start to fall (at 0:00, and before each overtime ring) the arena flashes **red twice**, a quarter of a second each, lighting it like a white flash (`redFlash`, `RED_FLASH_TICKS`, `RED_FLASH_GAP`, `stageStarts`). A block in the air glows red over its tile, a little under a tile round (`FALL_GLOW`), so you see where it will land.
+- **Breaking marble** leaves white chips among the black ones, and white dust (the owner's ask, the same day).
+- **Flashlight** (power-up, Blackout only): lights **3 tiles** round you for **15 seconds** (`TORCH_REACH`, `TORCH_TICKS`); another one starts the 15 s again. A brick hides one 4% of the time on top of the usual mix (`TORCH_CHANCE`, as far as there is room), and every arena has at least two (`TORCH_SURE`), unless Power-up density is 0%. In **Custom power-ups** since 28 November 2026 (the owner's ask), last, saying Blackout only: switched off there are none; How often scales its 4% (Very rare a quarter, Lots double, `torches` in the round's config), and at Rare or Very rare none is made sure of (`torchSure`). A one-line tip the first time.
 - **CPU players are blind too:** they see a rival only while it is lit (`isLit`), and go after where they last saw it for 3 s (`SEEN_FOR` in bot.ts); they know the map and every bomb. Run with `DARK=1` in front of `experiments/cpu-matches.ts`: "blasted itself" 0 in every run (27 November 2026).
 
 <img src="screenshots/play-blackout.png" width="300" alt="Blackout as the round starts, lights on: black and white checks, chrome pyramid studs, black marble"> <img src="screenshots/play-blackout-dark.png" width="300" alt="Blackout in the dark: only a flashlight's circle round your robot and a glowing bomb show">
@@ -370,10 +373,10 @@ The numbers are Claude's, to be play-tested.
 - Every win gets one, on every map and in every mode (the owner's ask, 28 November 2026, after a win with none: until then only a win of the whole match had one, so a round won short of Rounds to win showed none):
   - a round you win that does not yet win the match: **ROUND WON!**, in gold;
   - your team: **RED TEAM / WINS!** for the match and **RED TEAM / TAKES THE ROUND** for a round (the owner's words; it was ROUND TO / RED TEAM for an hour), in the team's colour, fireworks too;
-  - with other people on this screen: the winner's name, **VOLT / WINS!** or **ROUND TO / VOLT**, in its robot's colour, when one of them (or their team) wins; none when a CPU player does, the panel says so;
+  - with other people on this screen: the winner's name, **VOLT / WINS!** or **VOLT / TAKES THE ROUND** (the owner's words, 28 November 2026; it was ROUND TO / VOLT), in its robot's colour, when one of them (or their team) wins; none when a CPU player does, the panel says so;
   - everyone on one team and someone lasted: **YOU / SURVIVED!**.
   - a draw (nobody left standing, or everyone on one team and all out): **DRAW!** in steel grey, no fireworks, for everyone (the owner's ask, the same day).
-  - None when someone else wins, and none online while the menu is open (the panel waits behind it). A banner with more letters lasts a little longer, so it can be read (`banner` in hail.ts).
+  - None when someone else wins, and none online while the menu is open (the panel waits behind it). A banner with more letters lasts a little longer, so it can be read (`banner` in hail.ts). A short one (VOLT / WINS!, DRAW!) is never bigger than YOU WON! (Claude's pick, the owner left it to Claude, 28 November 2026: they filled the width and came out huge).
 
 ### All hail the human
 
@@ -488,6 +491,11 @@ All of these are named constants near the top of `src/sim.ts`. Changing one chan
 | `START_FIRE` | 1 | How long a blast is, in tiles each way, before any flame power-up |
 | `MAX_FIRE` | 8 | Longest blast, in tiles |
 | `KEEP_OPEN_W`, `KEEP_OPEN_H` | 7, 5 | The least the falling blocks leave open in the middle; `keptSize` makes it 9 by 7 where a 7 by 5 would have pillars on its edges (it was a 5 by 5 square, `KEEP_OPEN`) |
+| `OVERTIME_TICKS` | 1800 | Overtime: 30 s after the last block (and after each overtime ring) with no winner, the next ring of the middle falls |
+| `OVERTIME_PACE` | 12 | An overtime ring's blocks land 0.2 s apart |
+| `LAST_OPEN_W`, `LAST_OPEN_H` | 3, 1 | What overtime leaves in the middle (`lastSize`: 5 by 3 where the middle row is a row of pillars) |
+| `RED_FLASH_TICKS`, `RED_FLASH_GAP` | 15, 30 | Blackout: two red flashes a quarter of a second each, half a second apart, in the second before blocks start |
+| `FALL_GLOW` | 0.9 | Blackout: how far round its tile a falling block glows red |
 | `FUSE_TICKS` | 155 | Fuse of a dropped bomb (2.58 s; it was 153, 2.55 s, and 150, 2.5 s) |
 | `FLAME_TICKS` | 27 | How long a blast and a burning brick last (0.45 s) |
 | `CHAIN_TICKS` | 5 | Delay before a bomb caught in a blast goes off |
@@ -554,4 +562,4 @@ The host can change these before a match. Left alone, every one is the usual rul
 
 ## Not in the game yet
 
-More arenas, and setting bombs off by remote. See [ROADMAP.md](ROADMAP.md).
+See the To do list in [ROADMAP.md](ROADMAP.md). (Setting bombs off by remote was turned down by the owner, 28 November 2026.)

@@ -425,8 +425,16 @@ export interface World {
   roundTicks: number;
   /** the blocks take this many ticks to fall, starting when the timer reaches 0 */
   shrinkTicks: number;
-  /** the tiles blocks will fall on, in order: round the edge and inward, stopping short of the square kept open in the middle. Fixed for the whole round. */
+  /**
+   * the tiles blocks will fall on, in order: round the edge and inward to the rectangle kept open in the middle
+   * (the first `shrinkMain`), then that rectangle's own rings in overtime (`shrinkRings`), stopping at the last
+   * strip (LAST_OPEN_W by LAST_OPEN_H). Fixed for the whole round.
+   */
   shrinkOrder: number[];
+  /** how many of `shrinkOrder` fall while the blocks close in; the rest fall in overtime */
+  shrinkMain: number;
+  /** where each overtime ring starts in `shrinkOrder` */
+  shrinkRings: number[];
   /** how many of those have started falling */
   shrinkNext: number;
   /** blocks in the air right now */
@@ -570,6 +578,12 @@ export interface WorldConfig {
   belts?: boolean;
   /** Pitch black (World.dark; the Blackout map), with the flashlight power-up. Default false. */
   dark?: boolean;
+  /**
+   * Blackout: how often flashlights turn up, times TORCH_CHANCE (Custom power-ups; 0: none at all), and how
+   * many every arena is sure of. Default 1 and TORCH_SURE.
+   */
+  torches?: number;
+  torchSure?: number;
 }
 
 // ---------------------------------------------------------------- constants
@@ -645,12 +659,20 @@ export const BOMB_GLOW = 1.2;
 export const FLAME_GLOW = 1.6;
 /** a flashlight lying on the floor glows a little, so it can be found */
 export const TORCH_ITEM_GLOW = 0.7;
+/**
+ * The falling blocks in the dark (the owner's ask, 28 November 2026: a warning light, "maybe a red flash right
+ * before it starts"): two red flashes, RED_FLASH_TICKS each, in the second before blocks start to fall (at 0:00
+ * and before each overtime ring), and a block in the air glows red over its tile, FALL_GLOW tiles round.
+ */
+export const RED_FLASH_TICKS = 15;
+export const RED_FLASH_GAP = 30;
+export const FALL_GLOW = 0.9;
 
 /** The usual mix with flashlights added for Blackout: on top of the others, as far as there is room under 1. */
-export function withTorches(chances: [ItemKind, number][]): [ItemKind, number][] {
+export function withTorches(chances: [ItemKind, number][], times = 1): [ItemKind, number][] {
   const total = chances.reduce((n, [, c]) => n + c, 0);
   if (total <= 0) return chances; // (Power-up density 0%: nothing at all)
-  return [...chances.filter(([k]) => k !== 'torch'), ['torch', Math.max(0, Math.min(TORCH_CHANCE, 1 - total))]];
+  return [...chances.filter(([k]) => k !== 'torch'), ['torch', Math.max(0, Math.min(TORCH_CHANCE * times, 1 - total))]];
 }
 
 /**
@@ -661,6 +683,22 @@ export function withTorches(chances: [ItemKind, number][]): [ItemKind, number][]
 export function flashLight(world: World): number {
   if (!world.dark) return 1;
   if (world.over) return 1;
+  const red = redFlash(world);
+  if (red > 0) return Math.max(red, whiteFlash(world));
+  return whiteFlash(world);
+}
+/** Blackout's red warning before blocks start to fall: 0 or how bright, 0 to 1 (0 on every other map). */
+export function redFlash(world: World): number {
+  if (!world.dark || world.over) return 0;
+  for (const s of stageStarts(world)) {
+    const d = s - world.tick; // ticks until the blocks start
+    if (d <= 0 || d > RED_FLASH_GAP * 2) continue;
+    const k = (RED_FLASH_GAP * 2 - d) % RED_FLASH_GAP;
+    return k < RED_FLASH_TICKS ? 1 - Math.abs(k - (RED_FLASH_TICKS - 1) / 2) / (RED_FLASH_TICKS / 2) : 0;
+  }
+  return 0;
+}
+function whiteFlash(world: World): number {
   const t = world.tick;
   if (t < LIGHTS_OUT) return t < LIGHTS_OUT - LIGHTS_FADE ? 1 : (LIGHTS_OUT - t) / LIGHTS_FADE;
   const k = t % FLASH_EVERY;
@@ -675,6 +713,8 @@ export interface Light {
   x: number;
   y: number;
   r: number;
+  /** a falling block's warning glow (drawn red) */
+  red?: boolean;
 }
 /** What lights the dark on Blackout besides the flash: flashlights, bombs and their fuses, blasts, and flashlights on the floor. */
 export function lights(world: World): Light[] {
@@ -683,6 +723,7 @@ export function lights(world: World): Light[] {
   for (const b of world.bombs) out.push({ x: b.x, y: b.y, r: BOMB_GLOW });
   for (const f of world.flames) out.push({ x: f.cx, y: f.cy, r: FLAME_GLOW });
   for (const it of world.items) if (it.kind === 'torch') out.push({ x: it.cx, y: it.cy, r: TORCH_ITEM_GLOW });
+  for (const f of world.falling) out.push({ x: f.cx, y: f.cy, r: FALL_GLOW, red: true });
   return out;
 }
 /** Is (x, y) lit on Blackout (always, elsewhere)? Within a light's reach, or in a flash. */
@@ -705,6 +746,17 @@ export const MAX_FIRE = 8;
  */
 export const KEEP_OPEN_W = 7;
 export const KEEP_OPEN_H = 5;
+/**
+ * Overtime (the owner's ask, 28 November 2026: fights in the middle could go on and on): 30 s after the last
+ * block has landed with nobody yet the winner, the rectangle's outer ring falls too, a block every OVERTIME_PACE
+ * ticks; 30 s after that the next, until only a strip LAST_OPEN_W by LAST_OPEN_H is left in the middle. Where the
+ * middle row is a row of pillars (Standard, and Big grown for eight) that strip would be one tile between two
+ * pillars, so there it stops a ring sooner, at 5 by 3 with its two pillars (`lastSize`).
+ */
+export const OVERTIME_TICKS = 30 * TICK_HZ;
+export const OVERTIME_PACE = 12;
+export const LAST_OPEN_W = 3;
+export const LAST_OPEN_H = 1;
 export const DEATH_TICKS = 90; // length of the knocked-out animation (1.5 s)
 export const GHOST_TICKS = 300; // `deadTicks` goes on counting this far (5 s), so the ghost can be drawn floating all the way off the top of the screen
 export const CARRY_FUSE_TICKS = 180; // 3 s from the first pick-up, and it keeps ticking
@@ -969,7 +1021,7 @@ export function createWorld(cfg: WorldConfig): World {
   const rails = cfg.rails ? railLines(w, h) : [];
 
   const hidden = new Map<number, ItemKind>();
-  const chances = cfg.dark ? withTorches(cfg.itemChance ?? ITEM_CHANCE) : cfg.itemChance ?? ITEM_CHANCE;
+  const chances = cfg.dark ? withTorches(cfg.itemChance ?? ITEM_CHANCE, cfg.torches ?? 1) : cfg.itemChance ?? ITEM_CHANCE;
   const density = cfg.softDensity ?? SOFT_DENSITY;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -996,7 +1048,7 @@ export function createWorld(cfg: WorldConfig): World {
   // wire since they came, 26 November 2026)
   // (on Blackout, at least TORCH_SURE flashlights: each 'torch' in the list is one more made sure of)
   const wanted = new Map<ItemKind, number>();
-  for (const kind of cfg.dark ? [...(cfg.sure ?? SURE_KINDS), ...Array<ItemKind>(TORCH_SURE).fill('torch')] : cfg.sure ?? SURE_KINDS) {
+  for (const kind of cfg.dark ? [...(cfg.sure ?? SURE_KINDS), ...Array<ItemKind>(cfg.torchSure ?? TORCH_SURE).fill('torch')] : cfg.sure ?? SURE_KINDS) {
     if (!chances.some(([k, c]) => k === kind && c > 0)) continue;
     const need = (wanted.get(kind) ?? 0) + 1;
     wanted.set(kind, need);
@@ -1098,7 +1150,7 @@ export function createWorld(cfg: WorldConfig): World {
     tick: 0,
     roundTicks,
     shrinkTicks: Math.max(FALL_TICKS * 2, Math.floor(cfg.shrinkTicks ?? SHRINK_TICKS)),
-    shrinkOrder: roundTicks > 0 ? spiral(w, h).filter((i) => tiles[i] !== HARD && !keptOpen(w, h, i)) : [],
+    ...shrinkPlan(w, h, tiles, roundTicks),
     shrinkNext: 0,
     falling: [],
     drops: [],
@@ -1409,16 +1461,58 @@ export function keptOpen(w: number, h: number, i: number): boolean {
   return Math.abs(x - (w - 1) / 2) <= (kw - 1) / 2 && Math.abs(y - (h - 1) / 2) <= (kh - 1) / 2;
 }
 
+/** How much is left open in the middle when overtime has done: 3 by 1, or 5 by 3 where the middle row is a row of pillars. */
+export function lastSize(w: number, h: number): [number, number] {
+  return ((h - 1) / 2) % 2 === 0 ? [LAST_OPEN_W + 2, LAST_OPEN_H + 2] : [LAST_OPEN_W, LAST_OPEN_H];
+}
+
 /**
- * The tick on which block number `k` of `world.shrinkOrder` lands. They land
- * The first starts to fall the moment the timer reaches 0, so it lands
- * FALL_TICKS later. The rest follow at an even pace, the last one landing
- * `shrinkTicks` after the timer reached 0.
+ * The falling order for an arena: every tile but the solid blocks, round the edge and inward ring by ring
+ * (`spiral`), down to the last strip in the middle. The rectangle kept open (`keptOpen`) is a ring of its own,
+ * as the arena and it are both two wider than high, so the blocks outside it all come first.
+ */
+function shrinkPlan(w: number, h: number, tiles: Uint8Array | number[], roundTicks: number): { shrinkOrder: number[]; shrinkMain: number; shrinkRings: number[] } {
+  if (roundTicks <= 0) return { shrinkOrder: [], shrinkMain: 0, shrinkRings: [] };
+  const [lw, lh] = lastSize(w, h);
+  const lastOpen = (i: number): boolean => Math.abs((i % w) - (w - 1) / 2) <= (lw - 1) / 2 && Math.abs(Math.floor(i / w) - (h - 1) / 2) <= (lh - 1) / 2;
+  const order = spiral(w, h).filter((i) => tiles[i] !== HARD && !lastOpen(i));
+  const main = order.filter((i) => !keptOpen(w, h, i));
+  const rest = order.filter((i) => keptOpen(w, h, i));
+  const ring = (i: number): number => Math.min(i % w, Math.floor(i / w), w - 1 - (i % w), h - 1 - Math.floor(i / w));
+  const rings: number[] = [];
+  rest.forEach((i, k) => {
+    if (k === 0 || ring(i) !== ring(rest[k - 1])) rings.push(main.length + k);
+  });
+  return { shrinkOrder: [...main, ...rest], shrinkMain: main.length, shrinkRings: rings };
+}
+
+/**
+ * The tick on which block number `k` of `world.shrinkOrder` lands. The first starts to fall the moment the
+ * timer reaches 0, so it lands FALL_TICKS later. The rest of the closing in follow at an even pace, the last
+ * one landing `shrinkTicks` after the timer reached 0. Then overtime: each ring of the rectangle in the middle
+ * starts landing OVERTIME_TICKS after the ring before has, a block every OVERTIME_PACE ticks.
  */
 export function blockLandTick(world: World, k: number): number {
-  const n = world.shrinkOrder.length;
+  const n = world.shrinkMain;
   const pace = n > 1 ? (world.shrinkTicks - FALL_TICKS) / (n - 1) : 0;
-  return world.roundTicks + FALL_TICKS + Math.round(k * pace);
+  if (k < n) return world.roundTicks + FALL_TICKS + Math.round(k * pace);
+  // (an arena so small the rectangle is all of it: its first ring falls when the timer reaches 0)
+  let end = n > 0 ? world.roundTicks + FALL_TICKS + Math.round((n - 1) * pace) : world.roundTicks + FALL_TICKS - OVERTIME_TICKS;
+  const rings = world.shrinkRings;
+  for (let r = 0; r < rings.length; r++) {
+    const from = rings[r];
+    const to = r + 1 < rings.length ? rings[r + 1] : world.shrinkOrder.length;
+    const start = end + OVERTIME_TICKS;
+    if (k < to) return start + (k - from) * OVERTIME_PACE;
+    end = start + (to - 1 - from) * OVERTIME_PACE;
+  }
+  return end;
+}
+
+/** The ticks on which blocks start to fall after a quiet spell: when the timer reaches 0, and each overtime ring. */
+export function stageStarts(world: World): number[] {
+  if (world.roundTicks <= 0 || !world.shrinkOrder.length) return [];
+  return [0, ...world.shrinkRings].map((k) => blockLandTick(world, k) - FALL_TICKS);
 }
 
 /** Ticks left on the round timer (never below 0). Infinity if the round has no time limit. */
@@ -3003,7 +3097,7 @@ export function step(world: World, inputs: (PlayerInput | undefined)[]): void {
     const waitFor = still.length > 0 && !still.some((p) => p.alive);
     // everyone on one team: the round is over when nobody is left, or once the last falling block has landed
     const ended = world.coop
-      ? !still.length || (world.roundTicks > 0 && world.shrinkNext >= world.shrinkOrder.length && !world.falling.length && !waitFor)
+      ? !still.length || (world.roundTicks > 0 && world.shrinkNext >= world.shrinkMain && !world.falling.length && !waitFor)
       : oneSide(still) && world.players.length > 1 && !waitFor;
     if (ended) {
       if (world.overCountdown < 0) world.overCountdown = 45;

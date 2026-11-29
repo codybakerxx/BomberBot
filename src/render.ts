@@ -1120,7 +1120,7 @@ function drawCrumble(ctx: Ctx, b: { cx: number; cy: number; ttl: number }, T: nu
   }
   const u = (e - CRACK) / (1 - CRACK); // 0 as it bursts, 1 as the last of it fades
   // dust rolling out from where it stood
-  const dust = west ? [196, 160, 110] : ice ? [205, 232, 252] : mapNow === 'factory' ? [170, 136, 96] : mapNow === 'blackout' ? [70, 70, 78] : [128, 140, 182];
+  const dust = west ? [196, 160, 110] : ice ? [205, 232, 252] : mapNow === 'factory' ? [170, 136, 96] : mapNow === 'blackout' ? [212, 212, 220] : [128, 140, 182]; // (Blackout: white marble dust, the owner's ask, 28 November 2026)
   for (let d = 0; d < 4; d++) {
     const a = (d / 4) * Math.PI * 2 + scatter(seed + d * 3) * 1.4;
     const r = T * (0.1 + 0.25 * Math.sqrt(u));
@@ -1214,6 +1214,8 @@ function drawCrumble(ctx: Ctx, b: { cx: number; cy: number; ttl: number }, T: nu
     // the block's picture as it lay under this stone (grit takes a darker look of it)
     ctx.drawImage(img, -hx, -hy);
     ctx.fillStyle = `rgba(${dust[0] * 0.35},${dust[1] * 0.35},${dust[2] * 0.35},${(grit ? 0.3 : 0.04) + 0.16 * fall})`;
+    // (Blackout's black marble breaks with white chips among the black: the grit and one stone in four, the owner's ask)
+    if (mapNow === 'blackout' && (grit || k % 4 === 1)) ctx.fillStyle = `rgba(236,236,242,${grit ? 0.92 : 0.7})`;
     ctx.fillRect(-rad * 1.3, -rad * 1.3, rad * 2.6, rad * 2.6);
     // lit on its upper left, shaded below: a stone, not a flat cut-out
     ctx.fillStyle = 'rgba(255,255,255,0.18)';
@@ -1224,7 +1226,7 @@ function drawCrumble(ctx: Ctx, b: { cx: number; cy: number; ttl: number }, T: nu
     ctx.setTransform(base);
   }
   // a few small pieces knocked off, skittering out in other directions
-  ctx.fillStyle = west ? '#c99554' : ice ? '#c6ecff' : '#8d9cd0';
+  ctx.fillStyle = west ? '#c99554' : ice ? '#c6ecff' : mapNow === 'blackout' ? '#eef0f6' : '#8d9cd0';
   for (let c = 0; c < 6; c++) {
     const s = seed + c * 9.7;
     const a = ((c + scatter(s) * 0.8) / 6) * Math.PI * 2; // (spread round every side)

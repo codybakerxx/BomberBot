@@ -77,6 +77,9 @@ export interface Use {
  * who stands still. With `timer` false the round has no time limit and no
  * blocks fall.
  */
+/** How long ago a rival's bomb may have gone off and still count as having shut a bot in (see `recent`). */
+const RECENT = 60;
+
 export function playMatch(seed: number, levels: (BotLevel | null)[], maxTicks: number, stopWhenDecided = true, timer = true): Outcome {
   const world: World = createWorld({ seed, players: levels.map((_, i) => ({ colorId: String(i) })), roundTicks: timer ? undefined : 0, rails: WEST, tnt: WEST, ice: ICE, belts: BELTS, dark: DARK });
   const bots: (Bot | null)[] = levels.map((lv, i) => (lv ? createBot(i, lv, seed * 31 + 7) : null));
@@ -110,6 +113,10 @@ export function playMatch(seed: number, levels: (BotLevel | null)[], maxTicks: n
   // each player's bomb that went off last: on the Wild West, the one that set off a barrel of TNT whose blast caught it
   const lastOff = new Map<number, number>();
   const burning: (Seen & { tick: number })[] = []; // bombs gone off whose flames still burn, oldest first
+  // bombs gone off in the last second (RECENT): a rival's, thrown or dropped into the way out after a bot dropped its
+  // own, can hold it in with its flames and then burn out a moment before the bot's own bomb goes off (seeds 33 on
+  // the Wild West, and 43 and 53 in the versus run, replayed 28 November 2026): it still shut the bot in
+  const recent: (Seen & { tick: number })[] = [];
   let t = 0;
   for (; t < maxTicks; t++) {
     for (let i = 0; i < bots.length; i++) inputs[i] = bots[i] ? botInput(world, bots[i]!) : undefined;
@@ -186,6 +193,8 @@ export function playMatch(seed: number, levels: (BotLevel | null)[], maxTicks: n
     // half second of safety running out in the middle of them), and needs them to tell whether it was shut in
     for (const g of wentOff) if (g.id >= 0 && 'ground' in g) burning.push({ ...g, tick: t });
     while (burning.length && t - burning[0].tick > FLAME_TICKS) burning.shift();
+    for (const g of wentOff) if (g.id >= 0 && 'ground' in g) recent.push({ ...g, tick: t });
+    while (recent.length && t - recent[0].tick > RECENT) recent.shift();
     for (const g of wentOff) {
       const c = cause.get(g.id);
       if (g.id >= 0 && rushed.has(g.id) && c && c.owner !== g.owner && c.tick >= (droppedOn.get(g.id) ?? 0)) setOff.push({ owner: g.owner, cx: g.cx, cy: g.cy, range: g.range, tick: t });
@@ -270,7 +279,8 @@ export function playMatch(seed: number, levels: (BotLevel | null)[], maxTicks: n
           : undefined;
       // (bombs gone off a moment ago still burn: its own, which can still catch it, and rivals', which can still shut it in)
       const still = burning.filter((b) => b.tick < t && !before.some((o) => o.id === b.id));
-      const boxed = shutIn(world, [...before, ...still], e.player, px, py, (id) => droppedOn.get(id) ?? 0, (id) => restingAt.get(id)?.since ?? 0, (i) => landedOn.get(i) ?? -1, [...threats, ...landing], tnt, train);
+      const burnt = recent.filter((b) => b.tick < t && b.owner !== e.player && !before.some((o) => o.id === b.id) && !still.includes(b));
+      const boxed = shutIn(world, [...before, ...still, ...burnt], e.player, px, py, (id) => droppedOn.get(id) ?? 0, (id) => restingAt.get(id)?.since ?? 0, (i) => landedOn.get(i) ?? -1, [...threats, ...landing], tnt, train);
       const moved = before.some((b) => b.owner === e.player && droppedAt.has(b.id) && (droppedAt.get(b.id) !== b.cy * world.w + b.cx || (rivalMoved.has(b.id) && inBlast(world, b, px, py))));
       // Set off early: the bomb that caught it went off before its fuse ran out, because a rival's bomb reached
       // it, and that rival's bomb was dropped, kicked or thrown after this one was dropped. (A rival's bomb that
