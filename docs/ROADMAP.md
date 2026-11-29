@@ -73,7 +73,7 @@ The list of what is left, kept up to date (the owner's ask, 28 November 2026). T
 - [ ] Sound effects from the owner's own MP3s: rebuilt in code if possible, to keep the game small; to go through when the time comes.
 - [x] Fights in the middle forced to end: overtime, a ring of the middle every 30 s.
 - [x] Setting bombs off by remote: not wanted.
-- [ ] A licence for the repository: the owner is weighing it up (Claude set out what one does, the same day).
+- [x] A licence for the repository: none (the owner, 29 November 2026). All rights stay with him; nobody may reuse the code.
 
 **Also waiting to be tried, from 28 November 2026:** overtime, Blackout's red warning and white chips, the flashlight's block in Custom power-ups, Beginner CPU players pressing in the middle.
 
@@ -295,6 +295,7 @@ The rules were written with this in mind from the start: they use no browser fea
 - 27 November 2026 (the owner's design, his picks asked): a fifth map, **Blackout**: pitch black, a flash every 8 s for half a second, a flashlight power-up (15 s, 3 tiles), only flashlights, bombs and blasts lighting the dark, no robot glowing; black and white checks, chrome spikes, speaker cabinets; CPU players blind too (docs/GAME-RULES.md › Blackout).
 - 27 November 2026 (the owner's two bug reports): the touch controls no longer hang on to a finger the phone lost track of. A lost thumb made the pad ignore new swipes (the robot kept pushing the last way, looking stuck between two bombs), and a lost A dropped a bomb on the first tick after Restart. docs/CONTROLS.md › Fingers the phone loses track of.
 - 27 November 2026 (the owner): **YOU WON!**, a plain win animation for every other match you win, on this screen and online: gold letters and a few fireworks over the arena for 2.6 s, then the result panel (`playWon` in `src/hail.ts`).
+- 29 November 2026 (the owner): **no licence** for the repository. All rights reserved; nobody may reuse the code.
 - 28 November 2026 (the owner's answers to the To do questions): **overtime** (30 s after the last block with no winner, the middle's outer ring falls, a block every 0.2 s, and 30 s after each ring the next, down to a 3 by 1 strip, or 5 by 3 where the middle row is pillars); **Beginner CPU players press in the square** too; **Blackout** warns of falling blocks with two red flashes before they start and a red glow on each block in the air, and its marble breaks with white chips; the **flashlight** is in Custom power-ups; one-screen rounds read **VOLT / TAKES THE ROUND**; short banners no bigger than YOU WON! (Claude's pick at his word); no remote detonation. Online `PROTOCOL` 24.
 - 28 November 2026 (the owner): a draw gets its own animation, **DRAW!** in steel grey, no fireworks, for everyone, here and online.
 - 28 November 2026 (the owner): a team's round reads **RED TEAM / TAKES THE ROUND** (it was ROUND TO / RED TEAM).

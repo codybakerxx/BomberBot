@@ -28,7 +28,7 @@ npm run build      # writes dist/index.html, the whole game in one file
 3. Game numbers are named constants at the top of `sim.ts`; pad numbers at the top of `swipe.ts`; CPU level settings in the `LEVELS` table at the top of `bot.ts`.
 4. No image or sound files, and no new runtime dependencies. The game stays one self-contained HTML file. Beside it on the website, only what a phone needs to treat it as an app: the home-screen icons (`public/icon-*.png`, drawn by the game's own code with `tools/icons.py`), the manifest and the service worker (`src/sw.js`), written by `build.mjs`. The page plays without them (opened as a file).
 5. Every screen works on an upright phone about 390 px wide, and sideways.
-6. All art, code and sound are original. Do not copy from Bomberman or from `TommyBez/bomberman` (the project that inspired this one has no licence; it was used for ideas only).
+6. All art, code and sound are original. Do not copy from Bomberman or from `TommyBez/bomberman` (the project that inspired this one has no licence; it was used for ideas only). BomberBot has no licence either, on purpose (the owner, 29 November 2026): all rights reserved. Do not add a LICENSE file unless asked.
 
 ## Decisions already made
 
