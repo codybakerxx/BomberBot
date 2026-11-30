@@ -98,6 +98,7 @@ src/
   remap.ts      changing keys and buttons in Settings
   render.ts     all the drawing
   audio.ts      sound effects
+  boom.ts       the bomb's blast, "Deep bomb noise 3" rebuilt in code
   title.ts      the title screen's picture: your robot waving, two rivals, a lit bomb
   setup.ts      what the lobby and Settings choose, and saving it
   lobby.ts      the lobby

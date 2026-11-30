@@ -7,10 +7,14 @@
  * Upgraded in November 2026 (the owner's list: "Sound FX upgrade"): each sound used to be one or two plain
  * beeps. The ids and when they play are unchanged.
  */
+import { DEEP_BOMB, renderBoom } from './boom';
+
 let ac: AudioContext | null = null;
 let master: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
 let crunch: WaveShaperNode | null = null;
+/** the bomb's blast, "Deep bomb noise 3" (boom.ts), worked out once when sound is first switched on */
+let boomBuf: AudioBuffer | null = null;
 
 /**
  * Your sound settings (Settings › Sound, `Prefs` in setup.ts): every sound is scaled by `level` (0 to 1),
@@ -51,11 +55,21 @@ export function initAudio(): void {
       }
       crunch.curve = curve;
       crunch.connect(master);
+      // the blast takes a moment to work out (about a tenth of a second), so not in the tap that switched sound on
+      setTimeout(makeBoom, 0);
     }
     void ac.resume();
   } catch {
     ac = null;
   }
+}
+
+/** Work out the blast's sound (boom.ts) once, if it has not been yet. */
+function makeBoom(): void {
+  if (boomBuf || !ac) return;
+  const boom = renderBoom(DEEP_BOMB);
+  boomBuf = ac.createBuffer(1, boom.length, DEEP_BOMB.sr);
+  boomBuf.getChannelData(0).set(boom);
 }
 
 /**
@@ -181,14 +195,19 @@ const sounds = {
     voice({ type: 'sine', from: 180 * p, to: 470 * p, dur: 0.16, vol: 0.26, wobble: [28, 18] });
     voice({ type: 'triangle', from: 360 * p, to: 940 * p, dur: 0.1, vol: 0.06 });
   },
-  /** a blast: a deep boom, a crack on top, and a rumble that rolls off */
+  /**
+   * a blast: "Deep bomb noise 3" (boom.ts; the owner's pick, 30 November 2026), a smooth deep boom fading to
+   * silence over 1.2 s, no crackle, no echo. A touch of pitch variety (±3%) so a chain of blasts is not doubled.
+   */
   explode: (): void => {
-    const p = vary(0.1);
-    voice({ type: 'sine', from: 110 * p, to: 32, dur: 0.7, vol: 0.9 });
-    voice({ type: 'triangle', from: 70 * p, to: 30, dur: 0.45, vol: 0.4, grit: true });
-    hiss({ kind: 'highpass', from: 2400, dur: 0.06, vol: 0.32 });
-    hiss({ kind: 'lowpass', from: 4200 * p, to: 180, dur: 0.75, vol: 0.75, grit: true });
-    hiss({ kind: 'lowpass', from: 500, to: 90, dur: 1.1, vol: 0.35, at: 0.06, attack: 0.08 });
+    if (!ready()) return;
+    makeBoom(); // only if Blast's ▶ in Settings was the very tap that switched sound on
+    if (!boomBuf) return;
+    const src = ac!.createBufferSource();
+    src.buffer = boomBuf;
+    src.playbackRate.value = vary(0.03);
+    src.connect(master!);
+    src.start();
   },
   /** a power-up: a quick bright arpeggio with a sparkle */
   pickup: (): void => {

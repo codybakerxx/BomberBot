@@ -191,6 +191,8 @@ Everything on the canvas is drawn with shapes in code. There are no image files.
 
 Each effect is a few layers made in code and played together: tones that slide in pitch (`voice`, with an optional falling lowpass filter, a pitch wobble and overdrive) and bursts of noise through a sweeping filter (`hiss`), timed on the audio clock. Everything goes through one master volume and a compressor, so a chain of blasts stays clean. Frequent sounds vary their pitch a little each time (`vary`). `sfx.place()`, `sfx.explode()` and so on. Sound only starts after the first tap or key press, because browsers require that. `setSound(on, volume, muted)` puts Settings › Sound into effect: every sound is scaled by the volume, and a sound switched off is not played. `preview(id)` plays one whatever its switch says, for the ▶ buttons.
 
+The bomb's blast (`explode`) is the one sound that is not layers: it is "Deep bomb noise 3" (the owner's pick, 30 November 2026), the owner's ElevenLabs file rebuilt in code in `src/boom.ts`. `renderBoom(DEEP_BOMB)` works out its 1.2 s of samples from 21 bands of filtered noise, each with its own loudness and fade measured from the original, held to one smooth loudness curve with a soft start and a taper to silence. It is worked out once, just after sound is switched on, and played from that buffer with ±3% pitch so a chain of blasts is not doubled. Change the sound by changing the numbers in `DEEP_BOMB`.
+
 ### `src/main.ts`: the app shell
 
 Everything that ties the game to the page:
