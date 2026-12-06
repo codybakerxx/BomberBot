@@ -1211,14 +1211,31 @@ export function beltsRunning(world: World, t = world.tick): boolean {
  * or 0 where there is no belt that way. A crossing has both.
  */
 export function beltsAt(world: World, cx: number, cy: number, way = world.beltWay): [number, number] {
+  const k = beltsCode(world, cx, cy, way);
+  return [beltH(k), beltV(k)];
+}
+/**
+ * `beltsAt` with no array made: both ways in one small number, read with `beltH` and `beltV`. The CPU players
+ * and the rules ask this many thousands of times a tick on the Factory, and each little array made was garbage
+ * for the phone to clear up.
+ */
+export function beltsCode(world: World, cx: number, cy: number, way = world.beltWay): number {
   let h = 0;
   let v = 0;
-  if (cx < 1 || cy < 1 || cx > world.w - 2 || cy > world.h - 2) return [0, 0];
+  if (cx < 1 || cy < 1 || cx > world.w - 2 || cy > world.h - 2) return 4;
   for (const b of world.belts) {
     if (b.dir === 'h' && b.at === cy) h = b.way * way;
     else if (b.dir === 'v' && b.at === cx) v = b.way * way;
   }
-  return [h, v];
+  return (h + 1) * 3 + (v + 1);
+}
+/** The way along the row in a `beltsCode`: 1, -1 or 0. */
+export function beltH(k: number): number {
+  return ((k / 3) | 0) - 1;
+}
+/** The way down the column in a `beltsCode`: 1, -1 or 0. */
+export function beltV(k: number): number {
+  return (k % 3) - 1;
 }
 
 /**
@@ -1232,8 +1249,10 @@ export function beltDir(world: World, x: number, y: number, heading: Dir, ride: 
   const cx = Math.round(x);
   const cy = Math.round(y);
   if (tileAt(world, cx, cy) !== FLOOR) return 0;
-  const [h, v] = beltsAt(world, cx, cy, way);
-  if (!h && !v) return 0;
+  const k = beltsCode(world, cx, cy, way);
+  if (k === 4) return 0; // (no belt either way)
+  const h = beltH(k);
+  const v = beltV(k);
   let axis: number;
   if (Math.abs(y - cy) > 1e-6) axis = 2;
   else if (Math.abs(x - cx) > 1e-6) axis = 1;

@@ -1134,24 +1134,131 @@ function drawCrumble(ctx: Ctx, b: { cx: number; cy: number; ttl: number }, T: nu
     ctx.fillStyle = grad;
     ctx.fillRect(cx - size, cy - size, size * 2, size * 2);
   }
-  // The pieces come from the block's own picture. How it comes apart is one of four ways,
-  // picked by the tile (so blocks breaking side by side differ), each a collapse in place, not a blast:
-  //   0 slump:    it sags and spreads out on every side, like a pile settling
-  //   1 cave in:  the middle gives way, pieces drop in towards the centre and heap there
-  //   2 topple:   it leans and goes over one way (any of four), the far side sliding furthest
-  //   3 split:    it cracks down the middle and the two halves fall apart, crumbling as they go
-  // Pieces do not all go at once: each starts at its own moment, sinks (shrinks) as it falls to the floor,
-  // tips, gathers dust and fades as rubble. (The owner's ask, November 2026: collapsing and crumbling in
-  // almost all directions, in a few different ways at random. It first burst outwards and up, then fell
-  // straight down.)
+  // the stones it comes apart into (crumblePieces says how)
+  const at = crumbleAt(mapNow, img, T, v, b.cx, b.cy, seed, dust, time);
+  if (at) {
+    // each stone cut out of the block's picture once (`crumbleAt`), then drawn as it falls, turned, sunk and faded,
+    // with the dust it gathers laid over it
+    for (const pc of at.pieces) {
+      const vv = Math.min(1, Math.max(0, (u - pc.delay) / 0.6));
+      const fall = vv * vv * (3 - 2 * vv);
+      const px = x0 + pc.hx + pc.mx * T * fall;
+      const py = y0 + pc.hy + pc.my * T * fall;
+      const turn = pc.turn * fall;
+      const shrink = 1 - pc.shrink * fall; // sinking to the floor, wearing smaller
+      const alpha = u < 0.62 ? 1 : 1 - (u - 0.62) / 0.38;
+      ctx.globalAlpha = alpha;
+      ctx.translate(px, py);
+      ctx.rotate(turn);
+      ctx.scale(shrink, shrink);
+      ctx.drawImage(at.canvas, pc.ax, pc.ay, pc.w, pc.h, -pc.cx - pc.fx, -pc.cy - pc.fy, pc.w, pc.h);
+      if (pc.chip < 0) {
+        // the dust it gathers as it falls (grit takes a darker look), laid over its outline
+        ctx.globalAlpha = alpha * ((pc.grit ? 0.3 : 0.04) + 0.16 * fall);
+        ctx.fillStyle = at.tint;
+        stoneOutline(ctx, pc);
+        ctx.fill();
+      }
+      ctx.setTransform(base);
+    }
+  } else
+    for (const pc of crumblePieces(seed, T)) {
+      // (the first frames of a big chain, while the cut-out stones are made a few at a time: drawn as they were)
+      const vv = Math.min(1, Math.max(0, (u - pc.delay) / 0.6));
+      const fall = vv * vv * (3 - 2 * vv);
+      const px = x0 + pc.hx + pc.mx * T * fall;
+      const py = y0 + pc.hy + pc.my * T * fall;
+      const turn = pc.turn * fall;
+      const shrink = 1 - pc.shrink * fall;
+      const alpha = u < 0.62 ? 1 : 1 - (u - 0.62) / 0.38;
+      ctx.globalAlpha = alpha;
+      ctx.translate(px, py);
+      ctx.rotate(turn);
+      ctx.scale(shrink, shrink);
+      stoneOutline(ctx, pc);
+      ctx.save();
+      ctx.clip();
+      // the block's picture as it lay under this stone (grit takes a darker look of it)
+      ctx.drawImage(img, -pc.hx, -pc.hy);
+      ctx.fillStyle = `rgba(${dust[0] * 0.35},${dust[1] * 0.35},${dust[2] * 0.35},${(pc.grit ? 0.3 : 0.04) + 0.16 * fall})`;
+      // (Blackout's black marble breaks with white chips among the black: the grit and one stone in four, the owner's ask)
+      if (pc.chip >= 0) ctx.fillStyle = `rgba(236,236,242,${pc.chip})`;
+      ctx.fillRect(-pc.rad * 1.3, -pc.rad * 1.3, pc.rad * 2.6, pc.rad * 2.6);
+      // lit on its upper left, shaded below: a stone, not a flat cut-out
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.fillRect(-pc.rad * 1.3, -pc.rad * 1.3, pc.rad * 2.6, pc.rad * 0.9);
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.fillRect(-pc.rad * 1.3, pc.rad * 0.35, pc.rad * 2.6, pc.rad);
+      ctx.restore();
+      ctx.setTransform(base);
+    }
+  // a few small pieces knocked off, skittering out in other directions
+  ctx.fillStyle = west ? '#c99554' : ice ? '#c6ecff' : mapNow === 'blackout' ? '#eef0f6' : '#8d9cd0';
+  for (let c = 0; c < 6; c++) {
+    const s = seed + c * 9.7;
+    const a = ((c + scatter(s) * 0.8) / 6) * Math.PI * 2; // (spread round every side)
+    const dist = T * (0.3 + 0.35 * scatter(s + 1)) * (1 - (1 - u) * (1 - u));
+    const hop = Math.sin(Math.min(1, u * 1.8) * Math.PI) * T * 0.08;
+    const sz = Math.max(1, T * (0.035 + 0.03 * scatter(s + 2)));
+    ctx.globalAlpha = u < 0.6 ? 1 : 1 - (u - 0.6) / 0.4;
+    ctx.fillRect(x0 + T / 2 + Math.cos(a) * dist - sz / 2, y0 + T / 2 + Math.sin(a) * dist * 0.8 - hop - sz / 2, sz, sz * (west ? 2.2 : 1));
+  }
+  ctx.restore();
+}
+
+/**
+ * One stone of a block coming apart (drawCrumble): where it lay in the block (`hx`, `hy`), how big (`rad`), its
+ * rough outline (`corners`), where it ends up (`mx`, `my`, in tiles, times how far it has fallen), how far it
+ * turns and sinks, when it starts to go, whether it is grit, and on Blackout whether it is a white chip (`chip`:
+ * how strong its white, or -1). All from the block's tile alone, so the same every frame.
+ */
+interface Piece {
+  hx: number;
+  hy: number;
+  rad: number;
+  grit: boolean;
+  chip: number;
+  delay: number;
+  mx: number;
+  my: number;
+  turn: number;
+  shrink: number;
+  corners: number[];
+  /** where its two pictures are in the block's atlas, and their size (crumbleAt) */
+  ax: number;
+  ay: number;
+  size: number;
+  /** the part of a pixel its middle is off the block's grid (`hx`, `hy` less their whole pixels) */
+  fx: number;
+  fy: number;
+  /** its picture's size in the atlas, and where its middle is in it */
+  w: number;
+  h: number;
+  cx: number;
+  cy: number;
+}
+
+/**
+ * The stones a block at `seed` comes apart into, at `T` pixels to the tile. How it comes apart is one of four
+ * ways, picked by the tile (so blocks breaking side by side differ), each a collapse in place, not a blast:
+ *   0 slump:    it sags and spreads out on every side, like a pile settling
+ *   1 cave in:  the middle gives way, pieces drop in towards the centre and heap there
+ *   2 topple:   it leans and goes over one way (any of four), the far side sliding furthest
+ *   3 split:    it cracks down the middle and the two halves fall apart, crumbling as they go
+ * Pieces do not all go at once: each starts at its own moment, sinks (shrinks) as it falls to the floor,
+ * tips, gathers dust and fades as rubble. (The owner's ask, November 2026: collapsing and crumbling in
+ * almost all directions, in a few different ways at random. It first burst outwards and up, then fell
+ * straight down.) The pieces (the owner's ask: rocks of all sizes and shapes, and more of them): on a jittered
+ * 5 by 5 grid over the block, each a rough stone of five to seven corners, from crumbs to chunks a third of the
+ * block across, cut from the block's own picture where it lay. Then a scatter of grit.
+ */
+function crumblePieces(seed: number, T: number): Piece[] {
   const way = Math.floor(scatter(seed + 0.77) * 4);
   const side = Math.floor(scatter(seed + 0.31) * 4); // topple: which way; split: across or down
-  const tdx = [0, 1, 0, -1][side];
-  const tdy = [-1, 0, 1, 0][side];
-  // The pieces (the owner's ask: rocks of all sizes and shapes, and more of them): on a jittered 5 by 5 grid
-  // over the block, each a rough stone of five to seven corners, from crumbs to chunks a third of the block
-  // across, cut from the block's own picture where it lay. Then a scatter of grit.
+  const tdx = side === 1 ? 1 : side === 3 ? -1 : 0;
+  const tdy = side === 0 ? -1 : side === 2 ? 1 : 0;
   const N = 5;
+  const out: Piece[] = [];
   for (let k = 0; k < N * N + 10; k++) {
     const s = seed + k * 2.37;
     const grit = k >= N * N;
@@ -1165,8 +1272,6 @@ function drawCrumble(ctx: Ctx, b: { cx: number; cy: number; ttl: number }, T: nu
     const oy = (hy / T) * 2 - 1;
     // its own moment to go (the small ones first), then gathering speed until it lies still
     const delay = scatter(s + 7) * 0.3 * (grit ? 0.4 : 1);
-    const v = Math.min(1, Math.max(0, (u - delay) / 0.6));
-    const fall = v * v * (3 - 2 * v);
     let mx: number;
     let my: number;
     if (way === 0) {
@@ -1188,55 +1293,133 @@ function drawCrumble(ctx: Ctx, b: { cx: number; cy: number; ttl: number }, T: nu
     const roll = grit ? 1.8 : 1.25 - big * 0.5;
     mx = mx * roll + (scatter(s + 1) - 0.5) * 0.14;
     my = my * roll + (scatter(s + 2) - 0.5) * 0.12;
-    const px = x0 + hx + mx * T * fall;
-    const py = y0 + hy + my * T * fall;
-    const turn = (scatter(s + 4) - 0.5) * 2 * fall;
-    const shrink = 1 - (0.12 + 0.15 * scatter(s + 5)) * fall; // sinking to the floor, wearing smaller
-    const alpha = u < 0.62 ? 1 : 1 - (u - 0.62) / 0.38;
-    ctx.globalAlpha = alpha;
-    ctx.translate(px, py);
-    ctx.rotate(turn);
-    ctx.scale(shrink, shrink);
     // its outline: a rough stone
-    const corners = 5 + Math.floor(scatter(s + 6) * 3);
-    ctx.beginPath();
-    for (let c = 0; c < corners; c++) {
-      const a = (c / corners) * Math.PI * 2 + scatter(s + c) * 0.5;
+    const n = 5 + Math.floor(scatter(s + 6) * 3);
+    const corners: number[] = [];
+    for (let c = 0; c < n; c++) {
+      const a = (c / n) * Math.PI * 2 + scatter(s + c) * 0.5;
       const r = rad * (0.65 + 0.5 * scatter(s + c * 1.7 + 3));
-      const vx = Math.cos(a) * r;
-      const vy = Math.sin(a) * r * (0.75 + 0.4 * scatter(s + 8));
-      if (c) ctx.lineTo(vx, vy);
-      else ctx.moveTo(vx, vy);
+      corners.push(Math.cos(a) * r, Math.sin(a) * r * (0.75 + 0.4 * scatter(s + 8)));
     }
-    ctx.closePath();
-    ctx.save();
-    ctx.clip();
-    // the block's picture as it lay under this stone (grit takes a darker look of it)
-    ctx.drawImage(img, -hx, -hy);
-    ctx.fillStyle = `rgba(${dust[0] * 0.35},${dust[1] * 0.35},${dust[2] * 0.35},${(grit ? 0.3 : 0.04) + 0.16 * fall})`;
-    // (Blackout's black marble breaks with white chips among the black: the grit and one stone in four, the owner's ask)
-    if (mapNow === 'blackout' && (grit || k % 4 === 1)) ctx.fillStyle = `rgba(236,236,242,${grit ? 0.92 : 0.7})`;
-    ctx.fillRect(-rad * 1.3, -rad * 1.3, rad * 2.6, rad * 2.6);
+    const chip = mapNow === 'blackout' && (grit || k % 4 === 1) ? (grit ? 0.92 : 0.7) : -1;
+    out.push({ hx, hy, rad, grit, chip, delay, mx, my, turn: (scatter(s + 4) - 0.5) * 2, shrink: 0.12 + 0.15 * scatter(s + 5), corners, ax: 0, ay: 0, size: 0, fx: hx - Math.floor(hx), fy: hy - Math.floor(hy), w: 0, h: 0, cx: 0, cy: 0 });
+  }
+  return out;
+}
+/** A stone's outline as the path, round (0, 0). */
+function stoneOutline(ctx: Ctx, pc: Piece): void {
+  ctx.beginPath();
+  for (let c = 0; c < pc.corners.length; c += 2) {
+    if (c) ctx.lineTo(pc.corners[c], pc.corners[c + 1]);
+    else ctx.moveTo(pc.corners[c], pc.corners[c + 1]);
+  }
+  ctx.closePath();
+}
+
+/**
+ * The stones of one block coming apart, each cut out of the block's picture once, with its light on the upper
+ * left and shade below, into one picture for the block (an atlas). A frame then draws each stone from it, turned,
+ * sunk and faded, and lays its dust over it as a plain fill of its outline. Every frame used to cut all 35
+ * stones of every block out afresh (a clip, a picture and three fills each): in a big chain, a dozen blocks at
+ * once, that was by far the most drawing in a frame (11 to 18 ms in a test where the rest of the arena took
+ * under 1). Made a few blocks a frame at most (those not made yet are drawn the old way meanwhile); a block's
+ * atlas is let go, and its canvas kept for the next, once a frame goes by without it.
+ */
+interface CrumbleAtlas {
+  canvas: HTMLCanvasElement;
+  pieces: Piece[];
+  /** the frame it was last drawn in */
+  used: number;
+  /** the colour of its dust (the stones gather it as they fall) */
+  tint: string;
+}
+const atlases = new Map<string, CrumbleAtlas>();
+const spareAtlases: HTMLCanvasElement[] = [];
+let atlasFrame = -1;
+let atlasesMade = 0;
+const ATLASES_A_FRAME = 4;
+function crumbleAt(map: MapId, img: HTMLCanvasElement, T: number, v: number, cx: number, cy: number, seed: number, dust: readonly number[], time: number): CrumbleAtlas | null {
+  if (time !== atlasFrame) {
+    // a new frame: let go of the blocks that were not drawn in the last one
+    for (const [key, a] of atlases) {
+      if (a.used !== atlasFrame) {
+        atlases.delete(key);
+        if (spareAtlases.length < 6) spareAtlases.push(a.canvas); // (about 0.7 MB each on a phone: a few are kept)
+      }
+    }
+    atlasFrame = time;
+    atlasesMade = 0;
+  }
+  const key = `${map}|${T}|${v}|${cx}|${cy}`;
+  let at = atlases.get(key);
+  if (at) {
+    at.used = time;
+    return at;
+  }
+  if (atlasesMade >= ATLASES_A_FRAME) return null;
+  atlasesMade++;
+  const pieces = crumblePieces(seed, T);
+  // lay the stones out in rows, each in a square cell with room for its outline (up to 1.33 of its radius out)
+  const rowW = Math.ceil(T * 3);
+  let x = 0;
+  let y = 0;
+  let rowH = 0;
+  for (const pc of pieces) {
+    // its picture just holds its outline (and a pixel round it for the edge's soft pixels): the less of a
+    // picture there is to draw turned and scaled, the quicker
+    let x0 = 0;
+    let x1 = 0;
+    let y0 = 0;
+    let y1 = 0;
+    for (let c = 0; c < pc.corners.length; c += 2) {
+      x0 = Math.min(x0, pc.corners[c]);
+      x1 = Math.max(x1, pc.corners[c]);
+      y0 = Math.min(y0, pc.corners[c + 1]);
+      y1 = Math.max(y1, pc.corners[c + 1]);
+    }
+    // (its middle sits where it lay on the block's pixel grid, `fx` and `fy` into a whole pixel: a stone at rest
+    // lands on whole pixels)
+    pc.cx = Math.ceil(-x0) + 2;
+    pc.cy = Math.ceil(-y0) + 2;
+    pc.w = pc.cx + Math.ceil(x1) + 3;
+    pc.h = pc.cy + Math.ceil(y1) + 3;
+    if (x + pc.w > rowW) {
+      x = 0;
+      y += rowH;
+      rowH = 0;
+    }
+    pc.ax = x;
+    pc.ay = y;
+    x += pc.w;
+    rowH = Math.max(rowH, pc.h);
+  }
+  const canvas = spareAtlases.pop() ?? document.createElement('canvas');
+  canvas.width = rowW;
+  canvas.height = y + rowH; // (setting the size also clears it)
+  const g = canvas.getContext('2d')!;
+  const tint = `rgba(${dust[0] * 0.35},${dust[1] * 0.35},${dust[2] * 0.35},1)`;
+  for (const pc of pieces) {
+    g.setTransform(1, 0, 0, 1, pc.ax + pc.cx + pc.fx, pc.ay + pc.cy + pc.fy);
+    stoneOutline(g, pc);
+    g.save();
+    g.clip();
+    g.drawImage(img, -pc.hx, -pc.hy);
+    // (Blackout's black marble breaks with white chips among the black: the grit and one stone in four, the
+    // owner's ask. A chip's white does not change as it falls, so it is part of its picture)
+    if (pc.chip >= 0) {
+      g.fillStyle = `rgba(236,236,242,${pc.chip})`;
+      g.fillRect(-pc.rad * 1.3, -pc.rad * 1.3, pc.rad * 2.6, pc.rad * 2.6);
+    }
     // lit on its upper left, shaded below: a stone, not a flat cut-out
-    ctx.fillStyle = 'rgba(255,255,255,0.18)';
-    ctx.fillRect(-rad * 1.3, -rad * 1.3, rad * 2.6, rad * 0.9);
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
-    ctx.fillRect(-rad * 1.3, rad * 0.35, rad * 2.6, rad);
-    ctx.restore();
-    ctx.setTransform(base);
+    g.fillStyle = 'rgba(255,255,255,0.18)';
+    g.fillRect(-pc.rad * 1.3, -pc.rad * 1.3, pc.rad * 2.6, pc.rad * 0.9);
+    g.fillStyle = 'rgba(0,0,0,0.25)';
+    g.fillRect(-pc.rad * 1.3, pc.rad * 0.35, pc.rad * 2.6, pc.rad);
+    g.restore();
   }
-  // a few small pieces knocked off, skittering out in other directions
-  ctx.fillStyle = west ? '#c99554' : ice ? '#c6ecff' : mapNow === 'blackout' ? '#eef0f6' : '#8d9cd0';
-  for (let c = 0; c < 6; c++) {
-    const s = seed + c * 9.7;
-    const a = ((c + scatter(s) * 0.8) / 6) * Math.PI * 2; // (spread round every side)
-    const dist = T * (0.3 + 0.35 * scatter(s + 1)) * (1 - (1 - u) * (1 - u));
-    const hop = Math.sin(Math.min(1, u * 1.8) * Math.PI) * T * 0.08;
-    const sz = Math.max(1, T * (0.035 + 0.03 * scatter(s + 2)));
-    ctx.globalAlpha = u < 0.6 ? 1 : 1 - (u - 0.6) / 0.4;
-    ctx.fillRect(x0 + T / 2 + Math.cos(a) * dist - sz / 2, y0 + T / 2 + Math.sin(a) * dist * 0.8 - hop - sz / 2, sz, sz * (west ? 2.2 : 1));
-  }
-  ctx.restore();
+  at = { canvas, pieces, used: time, tint };
+  atlases.set(key, at);
+  return at;
 }
 
 // ---------------------------------------------------------------- fire
@@ -2098,6 +2281,31 @@ export function drawBombArt(ctx: Ctx, cx: number, cy: number, T: number, glow: s
   paintBomb(ctx, cx, cy, T, glow, left, false, age, 7, true);
 }
 
+/**
+ * The bomb's three gradients (its iron, its steel cap, its spark's glow), in the bomb's own units, where 1 is
+ * the ball's radius. A gradient is placed by the drawing's scale when it is used, not when it is made, so the
+ * same three serve every bomb on a canvas: made once per canvas, not three for every bomb in every frame.
+ */
+const bombLooks = new WeakMap<Ctx, { iron: CanvasGradient; steel: CanvasGradient; glow: CanvasGradient }>();
+function bombLook(ctx: Ctx): { iron: CanvasGradient; steel: CanvasGradient; glow: CanvasGradient } {
+  let look = bombLooks.get(ctx);
+  if (look) return look;
+  const iron = ctx.createRadialGradient(-0.35, -0.4, 0.05, 0, 0, 1);
+  iron.addColorStop(0, '#4b4f62');
+  iron.addColorStop(0.45, '#15161d');
+  iron.addColorStop(1, '#020203');
+  const steel = ctx.createLinearGradient(-0.26, 0, 0.26, 0);
+  steel.addColorStop(0, '#aab0c4');
+  steel.addColorStop(0.45, '#5a5f72');
+  steel.addColorStop(1, '#22242e');
+  const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  glow.addColorStop(0, 'rgba(255,200,110,0.85)');
+  glow.addColorStop(0.4, 'rgba(255,140,40,0.4)');
+  glow.addColorStop(1, 'rgba(255,90,10,0)');
+  bombLooks.set(ctx, (look = { iron, steel, glow }));
+  return look;
+}
+
 /** The drawing of a bomb itself, for drawBomb and drawBombArt. `id` keeps one bomb's spark from flickering in step with another's. */
 function paintBomb(ctx: Ctx, cx: number, cy: number, T: number, band: string, share: number, urgent: boolean, age: number, id: number, shadow: boolean): void {
   const pulse = 1 + 0.07 * Math.sin(age * (urgent ? 0.6 : 0.22));
@@ -2142,11 +2350,8 @@ function paintBomb(ctx: Ctx, cx: number, cy: number, T: number, band: string, sh
   }
 
   // the ball: black iron, lit from the upper left
-  const g = ctx.createRadialGradient(-0.35, -0.4, 0.05, 0, 0, 1);
-  g.addColorStop(0, '#4b4f62');
-  g.addColorStop(0.45, '#15161d');
-  g.addColorStop(1, '#020203');
-  ctx.fillStyle = g;
+  const look = bombLook(ctx);
+  ctx.fillStyle = look.iron;
   ctx.beginPath();
   ctx.arc(0, 0, 1, 0, Math.PI * 2);
   ctx.fill();
@@ -2184,11 +2389,7 @@ function paintBomb(ctx: Ctx, cx: number, cy: number, T: number, band: string, sh
   // the cap the fuse comes out of: a short steel collar, leaning the way the fuse does
   ctx.save();
   ctx.rotate(CAP_TILT);
-  const steel = ctx.createLinearGradient(-0.26, 0, 0.26, 0);
-  steel.addColorStop(0, '#aab0c4');
-  steel.addColorStop(0.45, '#5a5f72');
-  steel.addColorStop(1, '#22242e');
-  ctx.fillStyle = steel;
+  ctx.fillStyle = look.steel;
   ctx.strokeStyle = '#050508';
   ctx.lineWidth = Math.max(0.05, 0.8 * thin);
   rr(ctx, -0.26, -1.15, 0.52, 0.3, 0.07);
@@ -2205,14 +2406,15 @@ function paintBomb(ctx: Ctx, cx: number, cy: number, T: number, band: string, sh
   ctx.save();
   ctx.translate(tip[0], tip[1]);
   ctx.globalCompositeOperation = 'lighter';
-  const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 0.8 * flick);
-  glow.addColorStop(0, 'rgba(255,200,110,0.85)');
-  glow.addColorStop(0.4, 'rgba(255,140,40,0.4)');
-  glow.addColorStop(1, 'rgba(255,90,10,0)');
-  ctx.fillStyle = glow;
+  // (the glow's gradient is made once, a circle of radius 1, and drawn scaled to its size)
+  const gr = 0.8 * flick;
+  ctx.save();
+  ctx.scale(gr, gr);
+  ctx.fillStyle = look.glow;
   ctx.beginPath();
-  ctx.arc(0, 0, 0.8 * flick, 0, Math.PI * 2);
+  ctx.arc(0, 0, 1, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
   ctx.globalCompositeOperation = 'source-over';
   ctx.strokeStyle = '#ffe7a0';
   ctx.lineWidth = Math.max(0.07, 1.1 * thin);

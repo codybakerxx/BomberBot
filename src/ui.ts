@@ -369,14 +369,10 @@ export function swipeable(area: HTMLElement, go: (d: number) => void): void {
   let fired = false;
   let quietUntil = 0;
   area.style.touchAction = 'pan-y';
-  area.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if ((e.target as HTMLElement).closest('input, textarea')) return; // typing a name: not a swipe
-    id = e.pointerId;
-    x0 = e.clientX;
-    y0 = e.clientY;
-    fired = false;
-  });
+  // The swipe is followed on the whole window (it may leave the area), but only while a finger or button is down
+  // on the area: the window's listeners are added then and taken off when it lets go. (They used to be added for
+  // good each time a row was made, and the lobby makes its card rows afresh on every visit: 40 to 90 more on the
+  // window each time, each one keeping its old, thrown-away row alive.)
   const follow = (e: PointerEvent): void => {
     if (e.pointerId !== id || fired) return;
     const dx = e.clientX - x0;
@@ -387,13 +383,29 @@ export function swipeable(area: HTMLElement, go: (d: number) => void): void {
       go(dx < 0 ? 1 : -1);
     }
   };
-  window.addEventListener('pointermove', follow);
-  window.addEventListener('pointerup', (e) => {
+  const up = (e: PointerEvent): void => {
     follow(e);
-    if (e.pointerId === id) id = -1;
-  });
-  window.addEventListener('pointercancel', (e) => {
-    if (e.pointerId === id) id = -1; // the page took it over, to scroll
+    if (e.pointerId === id) end();
+  };
+  const cancel = (e: PointerEvent): void => {
+    if (e.pointerId === id) end(); // the page took it over, to scroll
+  };
+  const end = (): void => {
+    id = -1;
+    window.removeEventListener('pointermove', follow);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', cancel);
+  };
+  area.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('input, textarea')) return; // typing a name: not a swipe
+    id = e.pointerId;
+    x0 = e.clientX;
+    y0 = e.clientY;
+    fired = false;
+    window.addEventListener('pointermove', follow);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
   });
   // the click a swipe can leave behind on a button inside is not a press
   area.addEventListener(

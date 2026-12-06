@@ -1565,7 +1565,7 @@ const SPRITE_W = 1.3 * K;
 const SPRITE_H = 1.5 * K;
 const SPRITE_X = 0.65 * K;
 const SPRITE_Y = 1.361 * K;
-/** More sprites than this and they are all thrown away and made again as needed (a change of screen size leaves the old ones unused). */
+/** More sprites than this and the tenth used longest ago are let go (a change of screen size leaves the old ones unused). */
 const SPRITE_LIMIT = 700;
 
 function spriteKey(c: BotColor, facing: Dir, frame: number, armL: number, armR: number, pale: boolean, xEyes: boolean, px: number, fine = true): string {
@@ -1587,8 +1587,23 @@ const sprites = new Map<string, Sprite>();
 function sprite(c: BotColor, facing: Dir, frame: number, armL: number, armR: number, pale: boolean, xEyes: boolean, px: number, fine = true): Sprite {
   const key = spriteKey(c, facing, frame, armL, armR, pale, xEyes, px, fine);
   let sp = sprites.get(key);
-  if (sp) return sp;
-  if (sprites.size >= SPRITE_LIMIT) sprites.clear();
+  if (sp) {
+    // (to the back of the line: the ones let go of when there are too many are those used longest ago)
+    sprites.delete(key);
+    sprites.set(key, sp);
+    return sp;
+  }
+  if (sprites.size >= SPRITE_LIMIT) {
+    // Too many: the tenth used longest ago are let go (pictures at another size, robots no longer in play). It
+    // used to let go of all of them at once, and every robot in the round was then made again in the middle
+    // of play: a stutter.
+    let n = SPRITE_LIMIT / 10;
+    for (const old of sprites.keys()) {
+      if (n-- <= 0) break;
+      sprites.delete(old);
+    }
+    warmed = ''; // (warmRobots checks again what it may now be missing)
+  }
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(SPRITE_W * px);
   canvas.height = Math.ceil(SPRITE_H * px);

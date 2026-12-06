@@ -288,6 +288,45 @@ To add a check, copy a block in the nearest file and change what it sets up and 
 
 There are no automatic browser tests. The game has been checked in a phone-sized browser window by hand and with the script in `tools/`, and play-tested on a real phone.
 
+## Keeping it smooth
+
+A pass for speed and stutters (6 December 2026, the owner's ask to optimise the game, reduce lag and catch
+bugs). What was measured, and what to keep to:
+
+- **Breaking blocks** were by far the most drawing in a frame during a chain of blasts: every frame cut all 35
+  stones of every breaking block out of its picture afresh (a clip, a picture and three fills each). Twelve at
+  once took 11 to 18 ms a frame in Chrome's software drawing, against under 1 ms for the rest of the arena. Now
+  each block's stones are cut out once into one picture (`crumbleAt`, `crumblePieces` in render.ts), a few blocks
+  a frame, and each frame only draws them turned, sunk and faded, with the dust laid over each outline as a plain
+  fill: 40 to 45% less there at a phone's tile sizes, and no clipping at all, which is the slow part on a phone's
+  graphics chip. It looks the same (compared frame by frame). Do not go back to clipping each stone every frame.
+- **Bombs**: their three gradients are made once per canvas, in the bomb's own units (`bombLook`), not three for
+  every bomb in every frame.
+- **The CPU players and the rules** make the same decisions as before, checked tick by tick: a bench plays 30
+  rounds of eight Hard CPU players on every map and fingerprints every tick's world (`worldHash`); the fingerprint
+  did not change. On the Factory they think about a fifth less: the belts are read without making an array each
+  time (`beltsCode`, `beltH`, `beltV` in sim.ts), `beltsThen` hands back one of four answers made once, and the
+  per-tick memo of bombs followed along a belt compares numbers rather than building strings (`memoOf` in
+  bot.ts). Less garbage for the phone to clear: 383 MB made in 15 s of an eight-player Factory round became 271.
+- **A frame that goes wrong** no longer stops the game: `frame` asks for the next frame first, then does its
+  work (`frameWork`), so an error loses one frame and says so in the console, at most every 5 s.
+- **Swipes in the lobby** (`swipeable` in ui.ts) listen on the window only while a finger is down on their row.
+  They used to add three listeners to the window for good every time a card row was made, and the lobby makes
+  its rows afresh on every visit: 40 to 90 more each time, each keeping its old row alive.
+- **Robot pictures**: past `SPRITE_LIMIT` the tenth used longest ago are let go, not all of them, so a long
+  session never has every robot made again in the middle of a round.
+- **Settings › Graphics** ends with a **Smoothness** line (`smoothness`, `noteFrame` in main.ts): over the last
+  minute of play, frames a second, how many came late and the slowest, and how long the game's own work took a
+  frame. If the owner reports a stutter, ask for a screenshot of that line first: it tells a slow phone or a
+  busy moment from the game's own work.
+
+How it was measured, to do it again: a profiling build with names kept, a match of eight Hard CPU players in a
+phone-sized headless Chrome (density 3, CPU slowed 4×), frame times and a CPU profile per map; Chrome's
+allocation sampler for garbage; the same scene drawn by the old and new code and compared pixel by pixel; and
+for online, `tools/online-feel.py` against `npx wrangler dev` (unchanged: about one frame from press to move,
+uneven in single figures, no checksum misses). Headless Chrome draws canvases in software, so it shows what
+costs work but not a phone's graphics chip: the Smoothness line is for that.
+
 ## Experiments and tools
 
 - [`experiments/`](../experiments/README.md) holds simulations used to decide how the controls should work, and the script that plays CPU players against each other. They are not part of the game and nothing depends on them.

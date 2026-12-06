@@ -219,6 +219,7 @@ This is the brief the project started from.
 | The title screen's large robots are drawn without the soft rounding | On a phone they are big enough for it, but it has only been tried in Chrome, not on an iPhone (see `softly` in `src/robot.ts`). `Pose.fine: false` leaves it out. |
 | Bricks and solid blocks fill their whole tile | The classic look, drawn fresh. |
 | Power-ups are a square of pulsing colour with a dark icon | Easy to see at phone size. |
+| A pass for speed and stutters (6 December 2026) | The owner asked to optimise the game, reduce lag and catch bugs. Breaking blocks drawn from stones cut out once (the most drawing in a chain of blasts), bomb gradients made once, the CPU players a fifth quicker on the Factory with every decision unchanged, a lobby leak of window listeners fixed, a frame that goes wrong no longer stops the game, and a Smoothness line in Settings › Graphics to screenshot if a round ever stutters. `docs/CODE-GUIDE.md` › Keeping it smooth. |
 
 ## Still open
 

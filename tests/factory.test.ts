@@ -11,6 +11,9 @@ import {
   spawnPoints,
   beltLines,
   beltsAt,
+  beltsCode,
+  beltH,
+  beltV,
   PlayerInput,
   World,
   Dir,
@@ -76,6 +79,28 @@ for (const a of ARENAS) {
       for (const s of spawnPoints(w.w, w.h, n)) {
         const [h, v] = beltsAt(w, s.x, s.y);
         assert.ok(!h && !v, `no robot starts on a belt (${a.id}${grow ? ', grown' : ''}, ${n} players)`);
+      }
+    }
+  }
+}
+{
+  // the belts read with no array made (beltsCode, beltH, beltV: what the rules and the CPU players use, for speed)
+  // say the same as reading every belt in turn, on every tile, just outside the walls too, both ways round
+  const w = createWorld({ seed: 3, cols: 13, rows: 11, players: [{ colorId: 'a' }, { colorId: 'b' }], belts: true });
+  for (const way of [1, -1] as const) {
+    for (let y = -1; y <= w.h; y++) {
+      for (let x = -1; x <= w.w; x++) {
+        let h = 0;
+        let v = 0;
+        if (x >= 1 && y >= 1 && x <= w.w - 2 && y <= w.h - 2) {
+          for (const b of w.belts) {
+            if (b.dir === 'h' && b.at === y) h = b.way * way;
+            else if (b.dir === 'v' && b.at === x) v = b.way * way;
+          }
+        }
+        const k = beltsCode(w, x, y, way);
+        assert.deepEqual([beltH(k), beltV(k)], [h, v], `the belts at ${x}, ${y}`);
+        assert.deepEqual(beltsAt(w, x, y, way), [h, v]);
       }
     }
   }

@@ -1215,6 +1215,55 @@ const STEP_SLACK = 0.25;
 /** A screen whose frames are within this share of a sixtieth of a second apart has the round keep its time (see frame). */
 const STEP_LOCK = 0.06;
 function frame(now: number): void {
+  // The next frame is asked for first: if anything in this one ever went wrong, the game would otherwise stop
+  // for good (nothing moving, no buttons answering) until the page was reloaded. Now that frame is lost and the
+  // game carries on with the next.
+  requestAnimationFrame(frame);
+  const was = lastFrameAt;
+  lastFrameAt = now;
+  const t0 = performance.now();
+  try {
+    frameWork(now);
+  } catch (e) {
+    if (now - frameFailedAt > 5000) console.error('BomberBot: a frame went wrong', e); // (said at most every 5 s)
+    frameFailedAt = now;
+  }
+  if (mode === 'playing' || mode === 'over' || (net && netRound && mode === 'pause')) noteFrame(now - was, performance.now() - t0);
+}
+let frameFailedAt = -1e9;
+let lastFrameAt = 0;
+
+/**
+ * How smoothly rounds have been running on this phone (Settings › Graphics, under the other settings): over
+ * the last minute of play, frames a second, how many came late (a frame the screen had to show twice: a
+ * stutter) and the slowest, and how long the game's own work took a frame. The owner plays on his phone and
+ * Claude cannot: if a round ever stutters, a screenshot of that line says how badly and whether it was the
+ * game's own work. Only frames of a round are counted, not the menus'.
+ */
+const SMOOTH_KEEP = 3600;
+const smoothGap = new Float32Array(SMOOTH_KEEP);
+const smoothWork = new Float32Array(SMOOTH_KEEP);
+let smoothN = 0;
+function noteFrame(gap: number, work: number): void {
+  if (gap <= 0 || gap > 1000) return; // (the first frame back after the game was out of view)
+  smoothGap[smoothN % SMOOTH_KEEP] = gap;
+  smoothWork[smoothN % SMOOTH_KEEP] = work;
+  smoothN++;
+}
+function smoothness(): string {
+  const n = Math.min(smoothN, SMOOTH_KEEP);
+  if (n < 120) return 'Smoothness: play a round and look here after it, to see how smoothly it ran on this screen.';
+  const gaps = Array.from(smoothGap.subarray(0, n)).sort((a, b) => a - b);
+  const works = Array.from(smoothWork.subarray(0, n)).sort((a, b) => a - b);
+  const usual = gaps[Math.floor(n / 2)]; // (a sixtieth of a second on most phones, less on a faster screen)
+  const late = gaps.filter((g) => g > usual * 1.5).length;
+  const total = gaps.reduce((a, b) => a + b, 0);
+  const fps = Math.round((n / total) * 1000);
+  const pct = (late / n) * 100;
+  const ms = (v: number): string => `${v < 10 ? Math.round(v * 10) / 10 : Math.round(v)} ms`;
+  return `Smoothness, the last ${Math.round(total / 1000)} s of play: ${fps} frames a second, ${pct < 0.1 && late ? 'under 0.1' : Math.round(pct * 10) / 10}% of frames late (the slowest ${ms(gaps[n - 1])}). The game's own work: usually ${ms(works[Math.floor(n / 2)])} a frame, up to ${ms(works[Math.floor(n * 0.99)])} in its busiest frames.`;
+}
+function frameWork(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   keepSharp(now);
@@ -1251,7 +1300,6 @@ function frame(now: number): void {
   // the title screen, the lobby and Settings cover everything, so the arena behind them is not drawn
   if (mode === 'title') renderTitle(now / 1000);
   else if (mode !== 'lobby' && mode !== 'settings') render(now / 1000);
-  requestAnimationFrame(frame);
 }
 
 // ---------------------------------------------------------------- title screen
@@ -2757,6 +2805,7 @@ const gfxOpts: Opt[] = [
     },
   }),
   note('More graphic styles are planned.'),
+  note(smoothness),
 ];
 const refreshSound = mount($('soundOpts'), soundOpts);
 /**

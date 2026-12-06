@@ -58,7 +58,9 @@ import {
   BELT_SPEED,
   BELT_WARN_TICKS,
   BELT_STOP_TICKS,
-  beltsAt,
+  beltsCode,
+  beltH,
+  beltV,
   beltBomb,
   beltDir,
   FUSE_TICKS,
@@ -457,14 +459,33 @@ type Foreseen = { cx: number; cy: number; t: number; landT: number; path?: [numb
  * The Factory: what `foresee` made of each bomb on this tick, in this world (every CPU player asks the same, many
  * times a tick, and following a bomb along a belt is the most work in it). Kept for one tick of one world.
  */
-const foreseen = new WeakMap<World, { tick: number; seen: Map<string, Foreseen> }>();
+const foreseen = new WeakMap<World, Memo>();
+/**
+ * One world's memo for one tick, by bomb id: what `foresee` made of the bomb (`seen`), and where it would go off
+ * held up by robots standing in its way, for each player asking (`held`, in `dangerMap`). Each entry keeps what
+ * it was worked out from, and is used only when all of that is the same. (The keys were strings built from those
+ * numbers, which cost more than looking up: the numbers are compared as they are now.)
+ */
+interface Memo {
+  tick: number;
+  seen: Map<number, { x: number; y: number; fuse: number; state: Bomb['state']; slide: number; ride: number; n: number; f: Foreseen }[]>;
+  held: Map<number, { viewer: number; x: number; y: number; t: number; n: number; f: Foreseen }[]>;
+}
+function memoOf(world: World): Memo {
+  let memo = foreseen.get(world);
+  if (!memo || memo.tick !== world.tick) foreseen.set(world, (memo = { tick: world.tick, seen: new Map(), held: new Map() }));
+  return memo;
+}
 function foresee(world: World, b: Bomb): Foreseen {
   if (!world.belts.length || b.id < 0) return foreseeNow(world, b);
-  let memo = foreseen.get(world);
-  if (!memo || memo.tick !== world.tick) foreseen.set(world, (memo = { tick: world.tick, seen: new Map() }));
-  const key = `${b.id}|${b.x}|${b.y}|${b.fuse}|${b.state}|${b.slide}|${b.ride ?? 0}|${world.bombs.length}`;
-  let f = memo.seen.get(key);
-  if (!f) memo.seen.set(key, (f = foreseeNow(world, b)));
+  const memo = memoOf(world);
+  const ride = b.ride ?? 0;
+  const n = world.bombs.length;
+  let list = memo.seen.get(b.id);
+  if (!list) memo.seen.set(b.id, (list = []));
+  for (const e of list) if (e.x === b.x && e.y === b.y && e.fuse === b.fuse && e.state === b.state && e.slide === b.slide && e.ride === ride && e.n === n) return e.f;
+  const f = foreseeNow(world, b);
+  list.push({ x: b.x, y: b.y, fuse: b.fuse, state: b.state, slide: b.slide, ride, n, f });
   return f;
 }
 function foreseeNow(world: World, b: Bomb): Foreseen {
@@ -504,13 +525,24 @@ function foreseeNow(world: World, b: Bomb): Foreseen {
  * The Factory's belts as a CPU player sees them, `t` ticks from now: the way they run then (World.beltWay) and
  * whether they are running. They turn round only once the alarm has started: until then it cannot know when.
  */
-function beltsThen(world: World, t: number): { way: 1 | -1; on: boolean } {
-  if (world.over) return { way: world.beltWay, on: false };
+function beltsThen(world: World, t: number): BeltsThen {
+  if (world.over) return beltsSo(world.beltWay, false);
   const flip = world.beltFlip;
-  if (!flip || world.tick < flip - BELT_WARN_TICKS) return { way: world.beltWay, on: true };
+  if (!flip || world.tick < flip - BELT_WARN_TICKS) return beltsSo(world.beltWay, true);
   const at = world.tick + t;
-  if (at >= flip) return { way: world.beltWay > 0 ? -1 : 1, on: true }; // (and the next turn is 15 s or more on)
-  return { way: world.beltWay, on: at < flip - BELT_STOP_TICKS };
+  if (at >= flip) return beltsSo(world.beltWay > 0 ? -1 : 1, true); // (and the next turn is 15 s or more on)
+  return beltsSo(world.beltWay, at < flip - BELT_STOP_TICKS);
+}
+type BeltsThen = Readonly<{ way: 1 | -1; on: boolean }>;
+/** The four answers `beltsThen` can give, made once (it is asked for every tick of every bomb followed along a belt). */
+const BELTS_SO: readonly BeltsThen[] = [
+  { way: 1, on: false },
+  { way: 1, on: true },
+  { way: -1, on: false },
+  { way: -1, on: true },
+];
+function beltsSo(way: 1 | -1, on: boolean): BeltsThen {
+  return BELTS_SO[(way > 0 ? 0 : 2) + (on ? 1 : 0)];
 }
 
 /**
@@ -522,8 +554,8 @@ function beltPush(world: World, idx: number, d: number, t: number): number {
   const b = beltsThen(world, t);
   if (!b.on) return 0;
   const x = idx % world.w;
-  const [h, v] = beltsAt(world, x, (idx - x) / world.w, b.way);
-  return (d >= 3 ? h * DX[d] : v * DY[d]) * BELT_SPEED;
+  const k = beltsCode(world, x, (idx - x) / world.w, b.way);
+  return (d >= 3 ? beltH(k) * DX[d] : beltV(k) * DY[d]) * BELT_SPEED;
 }
 
 /**
@@ -534,8 +566,11 @@ function beltPush(world: World, idx: number, d: number, t: number): number {
  * it on (the rules' own beltBomb), while it is on one. `standing`: robots taken as staying where they are, in its way.
  */
 function slid(world: World, c: Bomb, self: Bomb, fuse: number, from: number, standing: Player[] = []): { cx: number; cy: number; t: number; path: [number, number][] } {
-  const free = (x: number, y: number): boolean =>
-    tile(world, x, y) === FLOOR && !groundBombAt(world, x, y, self) && !standing.some((p) => Math.round(p.x) === x && Math.round(p.y) === y);
+  const free = (x: number, y: number): boolean => {
+    if (tile(world, x, y) !== FLOOR || groundBombAt(world, x, y, self)) return false;
+    for (const p of standing) if (Math.round(p.x) === x && Math.round(p.y) === y) return false; // (a loop: `some` made a function each time)
+    return true;
+  };
   const path: [number, number][] = [[from, c.cy * world.w + c.cx]];
   let left = fuse;
   let k = 0;
@@ -552,9 +587,15 @@ function slid(world: World, c: Bomb, self: Bomb, fuse: number, from: number, sta
     const idx = c.cy * world.w + c.cx;
     if (idx !== path[path.length - 1][1]) path.push([from + k, idx]);
     // (a flame `ttl` ticks from going out is still there on the ttl-th tick from now)
-    if (left > CHAIN_TICKS && world.flames.some((f) => f.cx === c.cx && f.cy === c.cy && f.ttl >= from + k)) left = CHAIN_TICKS;
+    if (left > CHAIN_TICKS && burnsAt(world, c.cx, c.cy, from + k)) left = CHAIN_TICKS;
   }
   return { cx: c.cx, cy: c.cy, t: Math.max(1, from + k + left), path };
+}
+
+/** Is a blast still burning on (cx, cy) `t` ticks from now? */
+function burnsAt(world: World, cx: number, cy: number, t: number): boolean {
+  for (const f of world.flames) if (f.cx === cx && f.cy === cy && f.ttl >= t) return true;
+  return false;
 }
 
 /**
@@ -675,7 +716,8 @@ function sightFor(world: World, me: Player, level: number): number {
   let last = blockLandsIn(world, start);
   for (let q = 0; q < queue.length; q++) {
     const i = queue[q];
-    for (const nb of [i - 1, i + 1, i - world.w, i + world.w]) {
+    for (let k = 0; k < 4; k++) {
+      const nb = k === 0 ? i - 1 : k === 1 ? i + 1 : k === 2 ? i - world.w : i + world.w; // (no array made for each tile)
       if (seen[nb] || world.tiles[nb] !== FLOOR) continue;
       seen[nb] = 1;
       queue.push(nb);
@@ -838,15 +880,17 @@ export function dangerMap(world: World, viewer: Player | null, notice: number, e
   }
   const standing = world.players.filter((p) => p.alive && !p.moving && p !== viewer);
   if (standing.length) {
-    let memo = foreseen.get(world);
-    if (!memo || memo.tick !== world.tick) foreseen.set(world, (memo = { tick: world.tick, seen: new Map() }));
+    const memo = memoOf(world);
+    const who = viewer?.id ?? -1;
+    const n = world.bombs.length;
     for (const [b, o] of riders) {
       // (worked out once a tick for each bomb and each player asking, as `foresee` is)
-      const key = `held|${viewer?.id ?? -1}|${b.id}|${b.x}|${b.y}|${o.t}|${world.bombs.length}`;
-      let held = b.id >= 0 ? memo.seen.get(key) : undefined;
+      let list = b.id >= 0 ? memo.held.get(b.id) : undefined;
+      if (b.id >= 0 && !list) memo.held.set(b.id, (list = []));
+      let held = list?.find((e) => e.viewer === who && e.x === b.x && e.y === b.y && e.t === o.t && e.n === n)?.f;
       if (!held) {
         held = { ...slid(world, { ...b }, b, Math.max(1, o.t), 0, standing), landT: 0 };
-        if (b.id >= 0) memo.seen.set(key, held);
+        list?.push({ viewer: who, x: b.x, y: b.y, t: o.t, n, f: held });
       }
       if (held.cx === o.cx && held.cy === o.cy) continue;
       for (const idx of blastTiles(world, gone, held.cx, held.cy, b.range, o.t, false)) add(idx, o.t, o.t + FLAME_TICKS);
