@@ -8,14 +8,14 @@
  *   laptops' planes and the bombs falling from them
  * - drawItemIcon: the power-up icons, also used by the menus
  */
-import { drawRobot, warmRobots, CRACK, GHOST_ARMS, ROBOT, type Pose, type Wanted } from './robot';
+import { drawRobot, warmRobots, CRACK, GHOST_ARMS, ROBOT, type Face, type Pose, type Wanted } from './robot';
 import { danceFrame, danceSamples, type DanceId } from './dances';
 import { TEAMS, type MapId } from './setup';
 export { warmRobots } from './robot';
 import { drawBarrel, drawCrossing, drawLitTnt, drawRails, drawTrain, railWalls } from './railway';
 import { drawFactory, drawFactoryLive, drawMachine, drawBox, drawPlate, boxOnBelt } from './factory';
 import { drawCheck, drawStud, drawMarble, drawDark } from './blackout';
-import { World, FLOOR, HARD, SOFT, TNT, FLAME_TICKS, DEATH_TICKS, GHOST_TICKS, SHIELD_GRACE_TICKS, FALL_TICKS, TICK_HZ, ItemKind, Player, Bomb, FLY_TICKS_PER_TILE, THROW_TILES, FUSE_TICKS, CARRY_FUSE_TICKS, DX, DY, DROP_TICKS, TURN_STEPS, allies, angelAim, angelReach, perimeterAt, POOF_TICKS, wireSpot, type Decoy, type Wire } from './sim';
+import { World, FLOOR, HARD, SOFT, TNT, wallJoined, stageStarts, FLAME_TICKS, DEATH_TICKS, GHOST_TICKS, SHIELD_GRACE_TICKS, FALL_TICKS, TICK_HZ, ItemKind, Player, Bomb, FLY_TICKS_PER_TILE, THROW_TILES, FUSE_TICKS, CARRY_FUSE_TICKS, DX, DY, DROP_TICKS, TURN_STEPS, allies, angelAim, angelReach, perimeterAt, POOF_TICKS, wireSpot, type Decoy, type Wire } from './sim';
 
 export interface BotColor {
   /** saved with the player's choice and sent to the rules as Player.colorId */
@@ -821,7 +821,11 @@ export function drawStatic(ctx: Ctx, world: World, T: number): void {
 /** The solid block at (x, y), as drawStatic draws it. */
 function drawWall(ctx: Ctx, world: World, x: number, y: number, T: number, plain: Set<number> | null): void {
   const i = y * world.w + x;
-  drawHard(ctx, x * T, y * T, T, mapNow, y + 1 < world.h && world.tiles[i + world.w] === HARD, plain?.has(i) ? 1 : scatter(x * 12.7 + y * 45.1 + 0.5));
+  drawHard(ctx, x * T, y * T, T, mapNow, wallJoined(world, x, y), plain?.has(i) ? 1 : wallDeco(x, y));
+}
+/** Which look the solid block at (x, y) has (its kind of machine, rock or stud, a cactus...): from its tile alone. */
+export function wallDeco(x: number, y: number): number {
+  return scatter(x * 12.7 + y * 45.1 + 0.5);
 }
 
 export const ITEM_COLOR: Record<ItemKind, string> = {
@@ -1795,6 +1799,7 @@ const NO_CROWN = (): boolean => false;
  */
 export function drawDynamic(ctx: Ctx, world: World, T: number, time: number, focusId = 0, celebrate?: Celebration, crowned: (id: number) => boolean = NO_CROWN, grounded = false): void {
   const west = mapNow === 'western';
+  faceNow = roundFace(world);
   if (!grounded) drawGround(ctx, world, T);
   // the Factory: the belts moving, the alarm's beacons, the machines' lights, the furnaces flickering
   drawFactoryLive(ctx, world, T, time);
@@ -1935,7 +1940,8 @@ export function drawDynamic(ctx: Ctx, world: World, T: number, time: number, foc
     const py = f.cy * T - (size - T) / 2 + oy * high * T * 2.4;
     ctx.save();
     ctx.globalAlpha = Math.min(1, 0.35 + e * 1.3);
-    drawHard(ctx, px, py, size);
+    // (the look its tile gives it, the one it keeps once it has landed)
+    drawHard(ctx, px, py, size, mapNow, false, wallDeco(f.cx, f.cy));
     ctx.restore();
   }
 
@@ -2526,6 +2532,24 @@ const ZOMBIE_MOVES = ([1, 2, 3, 4] as const).flatMap((facing) =>
 );
 
 /** The winner of a round, how many seconds ago it was decided, and the victory dance they picked (dances.ts). */
+/**
+ * How every robot in the round looks as the blocks come (the owner's ask, December 2026: faces when the timer
+ * reaches 0 or nearly): worried for the last WORRY_TICKS of the timer, then surprised for SHOCK_TICKS as the
+ * first blocks start to fall, and again as each ring of overtime does. Otherwise none: the plain black glass.
+ * Worked out once a frame (drawDynamic), read by drawPlayer.
+ */
+let faceNow: Face | undefined;
+const WORRY_TICKS = 5 * TICK_HZ;
+const SHOCK_TICKS = Math.round(2.5 * TICK_HZ);
+function roundFace(world: World): Face | undefined {
+  if (world.over || world.roundTicks <= 0 || !world.shrinkOrder.length) return undefined;
+  const left = world.roundTicks - world.tick;
+  if (left > 0 && left <= WORRY_TICKS) return 'worried';
+  if (left > 0) return undefined;
+  for (const at of stageStarts(world)) if (world.tick >= at && world.tick < at + SHOCK_TICKS) return 'surprised';
+  return undefined;
+}
+
 export interface Celebration {
   player: number;
   t: number;
@@ -2746,7 +2770,7 @@ function drawPlayer(ctx: Ctx, world: World, p: Player, T: number, time: number, 
         drawRobot(ctx, x, y, T, zombieOf(col), p.facing, p.walk, p.moving && !skid, { arms: zombieArms(p.facing), lean: zombieLean(p) + tilt });
         drawSparks(ctx, p, x, y, T, time);
       }
-      else drawRobot(ctx, x, y, T, col, p.facing, p.walk, p.moving && !skid, { ...(crowned(p.id) ? { crown: true } : {}), ...(tilt ? { lean: tilt } : {}) });
+      else drawRobot(ctx, x, y, T, col, p.facing, p.walk, p.moving && !skid, { ...(crowned(p.id) ? { crown: true } : {}), ...(tilt ? { lean: tilt } : {}), ...(faceNow ? { face: faceNow } : {}) });
       if (skid && p.slipDir !== 1) drawFrost(ctx, p, x, y, T, time);
       if (p.laptop) drawLaptopHeld(ctx, p, x, y, T, time);
       if (blink) ctx.restore();

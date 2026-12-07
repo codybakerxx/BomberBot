@@ -219,6 +219,8 @@ This is the brief the project started from.
 | The title screen's large robots are drawn without the soft rounding | On a phone they are big enough for it, but it has only been tried in Chrome, not on an iPhone (see `softly` in `src/robot.ts`). `Pose.fine: false` leaves it out. |
 | Bricks and solid blocks fill their whole tile | The classic look, drawn fresh. |
 | Power-ups are a square of pulsing colour with a dark icon | Easy to see at phone size. |
+| Falling blocks keep their look (7 December 2026) | The owner saw a landed Factory block turn into another machine, and the one above change. A block now falls showing its own look, stays that way, and leaves its neighbours as they were (`wallJoined`, `builtIn`). |
+| Robot faces (7 December 2026) | The owner's ask, from a sheet of nine robot faces: glowing eyes on the visor. The winner's dance has its own (Party happy, Spin starry-eyed, Wave a wink); everyone looks worried in the last 5 s of the timer and surprised as the blocks start. Eight faces drawn; angry, focused and sleepy not used yet. |
 | A pass for speed and stutters (6 December 2026) | The owner asked to optimise the game, reduce lag and catch bugs. Breaking blocks drawn from stones cut out once (the most drawing in a chain of blasts), bomb gradients made once, the CPU players a fifth quicker on the Factory with every decision unchanged, a lobby leak of window listeners fixed, a frame that goes wrong no longer stops the game, and a Smoothness line in Settings › Graphics to screenshot if a round ever stutters. `docs/CODE-GUIDE.md` › Keeping it smooth. |
 
 ## Still open

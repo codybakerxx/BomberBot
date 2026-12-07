@@ -1472,6 +1472,19 @@ export function keptSize(w: number, h: number): [number, number] {
   return [cx % 2 === 0 ? KEEP_OPEN_W : KEEP_OPEN_W + 2, cy % 2 === 1 ? KEEP_OPEN_H : KEEP_OPEN_H + 2];
 }
 
+/** Was the solid block at (x, y) there from the start (the outer wall and the pillars, as `createWorld` lays them), not a block that fell? */
+export function builtIn(world: World, x: number, y: number): boolean {
+  return x === 0 || y === 0 || x === world.w - 1 || y === world.h - 1 || (x % 2 === 0 && y % 2 === 0);
+}
+/**
+ * Is the solid block at (x, y) drawn joined to the one right below it (no front face of its own)? Only blocks
+ * there from the start join: a block that fell is drawn whole, as it was in the air, and one landing below a
+ * block leaves that block as it was. (A landing block used to take a look of its own once down, and hide the
+ * front of the block above it: both changed as it landed, the owner saw it on the Factory, December 2026.)
+ */
+export function wallJoined(world: World, x: number, y: number): boolean {
+  return y + 1 < world.h && world.tiles[(y + 1) * world.w + x] === HARD && builtIn(world, x, y) && builtIn(world, x, y + 1);
+}
 /** Is this tile in the rectangle in the middle of the arena that the falling blocks leave open (`keptSize`)? */
 export function keptOpen(w: number, h: number, i: number): boolean {
   const x = i % w;

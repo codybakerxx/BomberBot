@@ -516,7 +516,7 @@ function playShow(show: Show, cast: HailCast, hooks: HailHooks): () => void {
         const depth = p < 0.35 ? ease(p / 0.35) : p < 0.6 ? 1 : 1 - ease((p - 0.6) / 0.4);
         lean = depth * BOW_DEEP * (s.facing === 4 ? 1 : -1);
       }
-      const pose: Pose = { fine: false, jump: hop, lean };
+      const pose: Pose = { fine: false, jump: hop, lean, face: 'worried' }; // (humbled)
       people.push({ y: homeY, draw: () => drawRobot(ctx, x, homeY, tile, cast.cpus[i], s.facing, 0, false, pose) });
     });
     if (t >= HERO_AT) {
@@ -526,7 +526,7 @@ function playShow(show: Show, cast: HailCast, hooks: HailHooks): () => void {
       let arms: [number, number] = [1, 1];
       if (t > BOW_AT) arms = Math.floor((t - BOW_AT) / 0.32) % 2 ? [1, 0.35] : [0.35, 1];
       const hop = t > BOW_AT ? Math.abs(Math.sin((t - BOW_AT) * Math.PI / 0.64)) * 0.08 : 0;
-      people.push({ y: feetY + 0.001, draw: () => drawRobot(ctx, cx, feetY, tile, cast.hero, 2, 0, false, { fine: false, arms, jump: pop + hop, crown: true }) });
+      people.push({ y: feetY + 0.001, draw: () => drawRobot(ctx, cx, feetY, tile, cast.hero, 2, 0, false, { fine: false, arms, jump: pop + hop, crown: true, face: 'excited' }) });
     }
     people.sort((a, b) => a.y - b.y);
     for (const p of people) p.draw();

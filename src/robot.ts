@@ -39,6 +39,8 @@ export interface Pose {
   lean?: number;
   /** two crosses on the visor where eyes would be: knocked out */
   xEyes?: boolean;
+  /** glowing eyes on the visor, showing how it feels (`Face`; none: the plain black glass) */
+  face?: Face;
   /** no shadow on the floor (a ghost, or a head on its own) */
   noShadow?: boolean;
   /** a pale helmet instead of a black one (a ghost) */
@@ -1827,6 +1829,106 @@ function drawCrown(ctx: Ctx, hx: number, hy: number, HR: number): void {
 const CROWN_TILT = 0.36;
 
 /**
+ * The looks a robot can give, as glowing eyes on its black glass (the owner's ask, December 2026, from a sheet
+ * of nine robot faces he shared): happy (two arches), excited (two stars), playful (a wink), surprised (two
+ * rings), worried (drooping eyes under raised brows), angry (eyes slanting in), focused (two bars) and sleepy
+ * (half-shut). Glowing white, with a soft halo in the robot's own light colour.
+ */
+export type Face = 'happy' | 'excited' | 'playful' | 'surprised' | 'worried' | 'angry' | 'focused' | 'sleepy';
+export const FACES: readonly Face[] = ['happy', 'excited', 'playful', 'surprised', 'worried', 'angry', 'focused', 'sleepy'];
+
+/**
+ * A face's eyes on the glass of a helmet centred on (hx, hy), in the robot's own units, drawn over its picture
+ * (not part of it, so a face costs no more pictures). `d`: 0 facing the viewer; -1 or 1 seen from that side,
+ * where both eyes show towards the front of the glass, the far one narrower. Eyes sit where the knocked-out
+ * crosses do (`helmet`).
+ */
+function drawFace(ctx: Ctx, face: Face, hx: number, hy: number, d: number, glow: string): void {
+  const z = (DOME0 / 0.34) * HEAD; // (the first robot's helmet shapes, at this helmet's size)
+  const u = 0.064 * z; // an eye is about two of these across (as wide as a knocked-out cross)
+  const ey = hy - 0.05 * z;
+  // the eyes from left to right in the picture: where, and how narrow (a side view sees them turned away)
+  const eyes: [number, number][] = d === 0 ? [[hx - 0.12 * z, 1], [hx + 0.12 * z, 1]] : d > 0 ? [[hx + 0.03 * z, 0.6], [hx + 0.2 * z, 0.85]] : [[hx - 0.2 * z, 0.85], [hx - 0.03 * z, 0.6]];
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const pass of [0, 1, 2]) {
+    // first a soft halo in the robot's light colour (two widths, faint), then the eye itself, white
+    ctx.strokeStyle = ctx.fillStyle = pass === 2 ? '#f6f8ff' : glow;
+    ctx.globalAlpha = pass === 2 ? 1 : pass ? 0.3 : 0.16;
+    eyes.forEach(([ex, narrow], i) => {
+      const side = i ? 1 : -1; // (shapes are drawn for the eye on the right, mirrored for the left: "in" is towards the middle)
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.scale(u * narrow * side, u);
+      ctx.lineWidth = pass === 2 ? 0.4 : pass ? 0.85 : 1.35;
+      eyeShape(ctx, face, side);
+      ctx.restore();
+    });
+  }
+  ctx.restore();
+}
+/** One eye of a face, in eye units (about 2 across), centred on (0, 0), for the eye on the right of the picture (the middle of the face to its left). */
+function eyeShape(ctx: Ctx, face: Face, side: number): void {
+  const stroke = (): void => ctx.stroke();
+  // a filled shape gets the halo's width round its edge as well
+  const fill = (): void => {
+    ctx.fill();
+    if (ctx.globalAlpha < 1) ctx.stroke();
+  };
+  ctx.beginPath();
+  if (face === 'happy' || (face === 'playful' && side < 0)) {
+    ctx.arc(0, 0.45, 0.8, Math.PI * 1.13, Math.PI * 1.87); // an arch: smiling eyes (a wink, for the left eye)
+    stroke();
+  } else if (face === 'playful') {
+    ctx.ellipse(0, -0.05, 0.42, 0.78, 0, 0, Math.PI * 2); // the open eye of a wink
+    fill();
+  } else if (face === 'excited') {
+    for (let k = 0; k < 10; k++) {
+      const a = -Math.PI / 2 + (k * Math.PI) / 5;
+      const r = k % 2 ? 0.46 : 1.05;
+      if (k) ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    stroke();
+  } else if (face === 'surprised') {
+    ctx.arc(0, -0.05, 0.75, 0, Math.PI * 2);
+    stroke();
+  } else if (face === 'focused') {
+    ctx.moveTo(-0.85, 0);
+    ctx.lineTo(0.85, 0);
+    stroke();
+  } else if (face === 'angry') {
+    // its top slanting down towards the middle of the face, a round bottom
+    ctx.moveTo(0.9, -0.45);
+    ctx.lineTo(0.9, 0.05);
+    ctx.ellipse(0, 0.05, 0.9, 0.62, 0, 0, Math.PI);
+    ctx.lineTo(-0.9, 0.18);
+    ctx.closePath();
+    fill();
+  } else if (face === 'worried') {
+    // the lower half of an eye, drooping, under a brow raised towards the middle of the face
+    ctx.moveTo(-0.8, 0.12);
+    ctx.ellipse(0, 0.12, 0.8, 0.62, 0, Math.PI, 0, true);
+    ctx.closePath();
+    fill();
+    ctx.beginPath();
+    ctx.moveTo(0.8, -0.82);
+    ctx.quadraticCurveTo(0.1, -0.95, -0.62, -1.42);
+    ctx.lineWidth *= 0.8;
+    stroke();
+  } else {
+    // sleepy: half shut, the lid straight across
+    ctx.moveTo(-0.82, 0.05);
+    ctx.lineTo(0.82, 0.05);
+    ctx.ellipse(0, 0.05, 0.82, 0.6, 0, 0, Math.PI);
+    ctx.closePath();
+    stroke();
+  }
+}
+
+/**
  * Draw one robot. (x, y) is the point between its feet and `s` is one tile in
  * the canvas's units. The robot is about 0.71 tiles wide and 1.09 tall.
  *
@@ -1865,6 +1967,15 @@ export function drawRobot(ctx: Ctx, x: number, y: number, s: number, c: BotColor
   if (pose.lean) ctx.rotate(pose.lean);
   const u = s / px; // canvas units to one sprite pixel
   ctx.drawImage(sp.canvas, -sp.ox * u, -sp.oy * u, sp.canvas.width * u, sp.canvas.height * u);
+  if (pose.face && facing !== 1) {
+    // its eyes, over the picture, on the glass where the picture has it (bobbing with its step)
+    const bob = frame < 0 ? 0 : -Math.abs(Math.cos((frame / WALK_FRAMES) * Math.PI * 2)) * 0.018;
+    const d = facing === 3 ? -1 : facing === 4 ? 1 : 0;
+    ctx.save();
+    ctx.scale(s * K, s * K);
+    drawFace(ctx, pose.face, 0.015 * d, HY + bob, d, c.glow);
+    ctx.restore();
+  }
   if (pose.crown) {
     const bob = frame < 0 ? 0 : -Math.abs(Math.cos((frame / WALK_FRAMES) * Math.PI * 2)) * 0.018 * K;
     ctx.scale(s, s);
@@ -1884,6 +1995,7 @@ export function drawHead(ctx: Ctx, cx: number, cy: number, r: number, c: BotColo
     ctx.scale(r / R, r / R);
     ctx.translate(0, -HY);
     helmet(kitFor(ctx, c, !!pose.pale, !!pose.xEyes), 'front', 1, 0, HY);
+    if (pose.face) drawFace(ctx, pose.face, 0, HY, 0, c.glow);
     ctx.restore();
   }
   if (pose.crown || pose.crownOnly) {

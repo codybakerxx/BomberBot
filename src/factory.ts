@@ -12,7 +12,7 @@
  * Sizes are in tiles (T), as in render.ts. Pictures that do not change are made once per size and stamped.
  * Kept dark, like the other maps' floors, so blasts, soles, rings and ghosts still glow against it.
  */
-import { World, Belt, BELT_WARN_TICKS, BELT_ALARM_TICKS, HARD, FLOOR, beltsAt } from './sim';
+import { World, Belt, BELT_WARN_TICKS, BELT_ALARM_TICKS, HARD, FLOOR, beltsAt, wallJoined } from './sim';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -195,11 +195,12 @@ const machines = new Map<string, HTMLCanvasElement>();
  * size and look, and stamped.
  */
 export function drawMachine(ctx: Ctx, px: number, py: number, T: number, joined: boolean, deco = 0.5): void {
+  const d = Math.floor(deco * 16) / 16; // (sixteen looks: the kind and where the gauge's needle points)
   if (!Number.isInteger(T) || T > 200) {
-    paintMachine(ctx, px, py, T, joined, deco);
+    // (a falling block, larger while high up: the same look, so it does not change as it lands)
+    paintMachine(ctx, px, py, T, joined, d);
     return;
   }
-  const d = Math.floor(deco * 16) / 16; // (sixteen looks: the kind and where the gauge's needle points)
   const key = `${T}|${joined ? 1 : 0}|${d}`;
   let c = machines.get(key);
   if (!c) {
@@ -833,8 +834,7 @@ export function drawFactoryLive(ctx: Ctx, world: World, T: number, time: number)
       const l = ledOf(x, y);
       const f = time * l.rate + l.phase;
       if (f - Math.floor(f) > l.duty) continue;
-      const joined = y + 1 < world.h && world.tiles[i + world.w] === HARD;
-      const top = joined ? T : Math.round(T * TOP);
+      const top = wallJoined(world, x, y) ? T : Math.round(T * TOP);
       const lx = x * T + led[0] * T;
       const ly = y * T + led[1] * top;
       ctx.globalAlpha = 0.35;

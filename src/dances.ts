@@ -11,7 +11,7 @@
  * Arms can only be raised in the front view, and a robot's pictures are made once and kept, so the dances
  * stick to a few arm heights each: the first time a dance is played it is not slowed by making many new ones.
  */
-import type { Pose } from './robot';
+import type { Face, Pose } from './robot';
 import type { Dir } from './sim';
 
 export type DanceId = 'party' | 'spin' | 'wave';
@@ -71,10 +71,15 @@ const STEP_PICS = 8;
 
 /** Dance `id`, `t` seconds after the round was decided. */
 export function danceFrame(id: DanceId, t: number): DanceFrame {
-  if (id === 'spin') return spin(t);
-  if (id === 'wave') return wave(t);
-  return party(t);
+  const f = id === 'spin' ? spin(t) : id === 'wave' ? wave(t) : party(t);
+  f.pose.face = DANCE_FACE[id];
+  return f;
 }
+/**
+ * The face each dance is done with, its eyes glowing on the glass (robot.ts, `Face`; the owner's ask, December
+ * 2026: faces for a robot that wins): Party happy, Spin starry-eyed, Wave with a wink.
+ */
+export const DANCE_FACE: Record<DanceId, Face> = { party: 'happy', spin: 'excited', wave: 'playful' };
 
 /** Party: a jump with one arm in the air, then bouncing from side to side, one arm rising as the other falls. */
 function party(t: number): DanceFrame {

@@ -11,6 +11,8 @@ import { createBot, botInput } from '../src/bot';
 import {
   createWorld,
   step,
+  builtIn,
+  wallJoined,
   World,
   PlayerInput,
   Dir,
@@ -1375,4 +1377,32 @@ for (let seed = 1; seed <= 40; seed++) {
   for (const p of d.players) Object.assign(p, { alive: false, lives: 0, respawnAt: -1 });
   run(d, 60, none);
   assert.deepStrictEqual(d.over, { winner: -1 });
+}
+
+{
+  // a block that falls is drawn whole, as it was in the air, and the block above it stays as it was: only
+  // blocks there from the start are drawn joined to the one below (the owner saw both change on landing on the
+  // Factory, December 2026)
+  const w = createWorld({ seed: 5, cols: 13, rows: 11, players: [{ colorId: 'a' }, { colorId: 'b' }], roundTicks: 60 });
+  const before = new Map<number, boolean>();
+  for (let y = 0; y < w.h; y++) for (let x = 0; x < w.w; x++) if (w.tiles[y * w.w + x] === HARD) before.set(y * w.w + x, wallJoined(w, x, y));
+  // (both stand in the middle, which the blocks leave open, so the round goes on while they fall)
+  w.players.forEach((p, k) => {
+    p.x = (w.w - 1) / 2 + k;
+    p.y = (w.h - 1) / 2;
+  });
+  for (let t = 0; t < 60 * 40; t++) step(w, [none, none]);
+  let fallen = 0;
+  for (let y = 0; y < w.h; y++) {
+    for (let x = 0; x < w.w; x++) {
+      const i = y * w.w + x;
+      if (w.tiles[i] !== HARD) continue;
+      if (before.has(i)) assert.equal(wallJoined(w, x, y), before.get(i), `the block at ${x},${y} looks as it did before blocks landed by it`);
+      else {
+        fallen++;
+        assert.ok(!builtIn(w, x, y) && !wallJoined(w, x, y), `the fallen block at ${x},${y} is drawn whole`);
+      }
+    }
+  }
+  assert.ok(fallen > 20, 'blocks fell');
 }
