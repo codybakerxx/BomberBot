@@ -137,6 +137,27 @@ Since 28 November 2026 the square also closes in **overtime** (docs/GAME-RULES.m
 
 Out of lives with Zombie picked, a CPU player is a zombie in the arena, with one 1-tile bomb and half the starting speed. It plays as usual with that (the same safety rules for its bombs), goes after the robots still in the round and not other zombies, and leaves power-ups alone (`itemWorth` is 0). In 15 rounds of four Normal CPU players, the zombies dropped 75 bombs between them; they rarely catch anyone, which is what a 1-tile blast at that speed gives.
 
+## In the Zombies mode
+
+*`hordeDanger`, `bitersNear`, `bite` in bot.ts; every change only when `world.hordeOn`* (8 December 2026)
+
+- **Keeping clear.** Every zombie that bites (of the horde, or a robot it turned) is danger on their map: the tile it is on from now, and each tile up to two steps further over open floor from about when it could get there, each for a second and a half (`HORDE_REACH` 2, `HORDE_LEAD`, `HORDE_HOLD`). So they keep a couple of tiles clear of zombies and run from one coming, with the same flight they use from blasts. A trip wire a zombie could walk into counts as going off, its whole lane. A zombie is no danger to a zombie. On Blackout only the zombies they can see.
+- **Bombing them.** A zombie in the blast of a bomb dropped where they stand, or within two tiles, is worth a bomb (at least 35% of the time, more at levels that attack more): a zombie cannot walk over it, and comes round into the blast. The same safety checks as any bomb.
+- **Boxed in by zombies,** with no way out clear of them, they drop a bomb in their way if they can get clear of its blast (past the zombies if need be; played forward on a copy of the world, so not bitten on the way), and failing that stand still (the known gap, above). Caught in their own blast's danger with zombies all round, they get out of the blast first.
+- **Turned** (`bite`): no bombs, only the touch. It walks after the nearest robot still standing (a decoy too) by the quickest way clear of blasts, thinking again twice as often as its level thinks.
+- **Sudden death** counts as the fight in the square for every level (`inSquare`): they press, anywhere.
+- Classic play is untouched: whole rounds of eight Hard CPU players on every map give the same world tick for tick as before (8 December 2026).
+
+`experiments/zombie-matches.ts` (four of one level, a 30 s timer, then the horde for 50 s; 12 rounds a map; 8 December 2026). How long a robot still in at 0:00 lasted, of the 50 s:
+
+| Level | Midnight | Wild West | Frozen Lake | Factory | Blackout | Lasted the whole countdown | Rounds won (the rest drawn) |
+|---|---|---|---|---|---|---|---|
+| Beginner | 19 s | 19 s | 20 s | 20 s | 15 s | 9 of 233 | 6 of 60 |
+| Normal | 25 s | 25 s | 26 s | 24 s | 15 s | 20 of 233 | 13 of 60 |
+| Hard | 28 s | 28 s | 23 s | 24 s | 20 s | 34 of 211 | 19 of 60 |
+
+The horde is hard on them: they are bitten mostly when two zombies come at them along a lane from both ends, or into a dead end of bricks. Out to their own blast once the horde was in: 0 for Beginner and Normal, 10 for Hard over the five maps, all cornered between their bomb and zombies. A person outruns a zombie (it walks at half a robot's speed) far better than they do: how hard the horde is for a person has to be played.
+
 ## With a laptop
 
 The laptop (see [GAME-RULES.md](GAME-RULES.md), Laptop) is worth about as much to them as a boot or a glove they have not got, so they go for one (`itemWorth`).

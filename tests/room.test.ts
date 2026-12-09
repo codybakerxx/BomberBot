@@ -880,3 +880,28 @@ console.log('host is P1 checks passed');
 }
 
 console.log('crown checks passed');
+
+// The Zombies mode online: the server's horde and every page's agree, tick for tick, through 0:00, the gates
+// breaking open and robots turning (checksums every half second include the horde)
+{
+  let t0 = 5000;
+  const zr = new Room('ZMBS', makeRng(8));
+  const a = new Page('za');
+  a.member = zr.hello(a.conn, { t: 'hello', id: 'za', name: 'A', colorId: 'gold', dance: 'party', create: true, pv: PROTOCOL }, t0);
+  const s = a.last('room')!.setup;
+  zr.message(a.member!, { t: 'setup', setup: { ...s, horde: true, timerOn: true, roundSecs: 30, closeIn: 4, cpus: [{ colorId: 'black', level: 'normal' }, { colorId: 'pink', level: 'normal' }, { colorId: 'blue', level: 'hard' }] } }, t0);
+  zr.message(a.member!, { t: 'me', colorId: 'gold', ready: true, dance: 'party', name: 'A' }, t0);
+  zr.message(a.member!, { t: 'start' }, t0);
+  assert.ok(a.last('round')!.cfg.horde, 'the round is sent with the horde');
+  let bitten = false;
+  while (zr.world && !zr.world.over && zr.world.tick < 80 * 60) {
+    t0 += TICK_MS;
+    zr.advance(t0);
+    if (zr.world?.events.some((e) => e.type === 'death' && e.cause === 'bite')) bitten = true;
+  }
+  assert.ok(a.world && a.world.hordeOn && a.world.tick > a.world.hordeFrom, 'the horde came on the page too');
+  assert.ok(a.checked > 60, `checksums compared all the way (${a.checked})`);
+  assert.ok(bitten, 'someone was turned');
+}
+
+console.log('zombies online checks passed');

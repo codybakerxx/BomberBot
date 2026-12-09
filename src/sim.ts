@@ -142,6 +142,11 @@ export interface Player {
    */
   zombie: boolean;
   zombieDown: boolean;
+  /**
+   * Turned by a zombie's touch (Zombies mode, `World.hordeOn`): a zombie that only infects, with no bombs (the
+   * owner's pick, 8 December 2026). It infects a robot it touches, as the horde does.
+   */
+  infected: boolean;
   /** the side it plays on in a teams match (WorldConfig.teams): 0, 1... ; -1 when every robot plays for itself */
   team: number;
   /**
@@ -341,6 +346,12 @@ export type GameEvent =
   | { type: 'revive'; player: number; victim: number }
   /** a zombie is on its feet: just risen from a knockout, or back up after being knocked down */
   | { type: 'rise'; player: number }
+  /** Zombies mode: a gate in the outer wall has broken open (the horde comes in through it) */
+  | { type: 'breach'; cx: number; cy: number }
+  /** Zombies mode: a zombie of the horde has come in through a gate */
+  | { type: 'groan'; cx: number; cy: number }
+  /** Zombies mode: a zombie of the horde was blasted (or run over) */
+  | { type: 'splat'; cx: number; cy: number }
   /** a player opened the laptop: their plane is up */
   | { type: 'launch'; player: number }
   /** a plane let one of its bombs go */
@@ -357,7 +368,7 @@ export type GameEvent =
   | { type: 'trip'; player: number; owner: number; cx: number; cy: number };
 
 /** What can knock a robot out. */
-export type KnockCause = 'blast' | 'block' | 'train' | 'tnt' | 'wire';
+export type KnockCause = 'blast' | 'block' | 'train' | 'tnt' | 'wire' | 'bite';
 
 /** One line of the railway (Wild West): along row `at` ('h') or down column `at` ('v'), from tunnel to tunnel. */
 export interface Rail {
@@ -511,6 +522,54 @@ export interface World {
    * (`lights`). The rules play as anywhere else; what is lit decides what is drawn and what the CPU players see.
    */
   dark: boolean;
+  /**
+   * Zombies mode (the owner's design, 8 December 2026): at 0:00 no blocks fall; gates break open in the outer wall
+   * (`gates`) and a horde of zombies (`horde`) comes in through them, slow, after the robots. A zombie's touch
+   * turns a robot into a zombie (`infected`), which infects others in turn; a blast or the train kills one of the
+   * horde. Nobody wins before the zombie countdown is over (`hordeEnd`); then the last one standing (or side) wins,
+   * the horde still coming. Everyone out is a draw.
+   */
+  hordeOn: boolean;
+  /** when the gates start to open: the timer's 0:00 */
+  hordeFrom: number;
+  /** the end of the zombie countdown: survive until then; after it, the last one standing wins */
+  hordeEnd: number;
+  gates: Gate[];
+  horde: Walker[];
+  /** the next horde zombie's id */
+  nextWalker: number;
+}
+
+/**
+ * Zombies mode: a gate in the outer wall at (cx, cy), opening onto the floor at (inX, inY), that way (`dir`) into
+ * the arena. It breaks open at `openAt` and lets a zombie in every HORDE_SPAWN_EVERY from then (`nextAt`).
+ */
+export interface Gate {
+  cx: number;
+  cy: number;
+  inX: number;
+  inY: number;
+  dir: Dir;
+  openAt: number;
+  nextAt: number;
+}
+
+/**
+ * Zombies mode: one zombie of the horde. It walks from tile to tile (`tx`, `ty` the one it is walking to), after
+ * the nearest robot. `dead` is the tick a blast or the train got it (-1 while it walks); it is gone SPLAT_TICKS later.
+ */
+export interface Walker {
+  id: number;
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  facing: Dir;
+  /** steps taken, for its walk */
+  walk: number;
+  moving: boolean;
+  born: number;
+  dead: number;
 }
 
 /** Knocked-out players as angels: off, on (they throw bombs in), or on and able to come back (`revive`). */
@@ -584,6 +643,8 @@ export interface WorldConfig {
    */
   torches?: number;
   torchSure?: number;
+  /** Zombies mode (World.hordeOn): at 0:00, in place of the falling blocks, the horde. Needs a round timer. Default false. */
+  horde?: boolean;
 }
 
 // ---------------------------------------------------------------- constants
@@ -715,6 +776,8 @@ export interface Light {
   r: number;
   /** a falling block's warning glow (drawn red) */
   red?: boolean;
+  /** an open gate in the Zombies mode (drawn with a sickly green glow) */
+  green?: boolean;
 }
 /** What lights the dark on Blackout besides the flash: flashlights, bombs and their fuses, blasts, and flashlights on the floor. */
 export function lights(world: World): Light[] {
@@ -724,6 +787,7 @@ export function lights(world: World): Light[] {
   for (const f of world.flames) out.push({ x: f.cx, y: f.cy, r: FLAME_GLOW });
   for (const it of world.items) if (it.kind === 'torch') out.push({ x: it.cx, y: it.cy, r: TORCH_ITEM_GLOW });
   for (const f of world.falling) out.push({ x: f.cx, y: f.cy, r: FALL_GLOW, red: true });
+  for (const g of world.gates) if (world.tick >= g.openAt) out.push({ x: g.cx + DX[g.dir] * 0.4, y: g.cy + DY[g.dir] * 0.4, r: GATE_GLOW, green: true });
   return out;
 }
 /** Is (x, y) lit on Blackout (always, elsewhere)? Within a light's reach, or in a flash. */
@@ -809,6 +873,16 @@ export const ZOMBIE_SPEED = 0.5; // it walks at half the starting speed, whateve
 export const ZOMBIE_FIRE = 1; // its bombs reach one tile each way
 export const ZOMBIE_BOMBS = 1; // one at a time
 export const ZOMBIE_SAFE_TICKS = 60; // blasts leave it be for 1 s after it gets up
+
+// Zombies mode: the horde (the owner's design, 8 December 2026; the numbers are Claude's, to be play-tested)
+export const HORDE_GATE_EVERY = 6 * TICK_HZ; // from 0:00, another gate breaks open every 6 s
+export const HORDE_SPAWN_EVERY = 8 * TICK_HZ; // each open gate lets a zombie in every 6 s
+export const HORDE_MAX = 6; // zombies of the horde in the arena at once, at most
+export const HORDE_SPEED = BASE_SPEED * ZOMBIE_SPEED; // as slow as a robot that has turned (1.3 tiles a second)
+export const HORDE_TOUCH = 0.55; // a zombie this near a robot, across and down, has touched it
+export const TURN_TICKS = 60; // a robot touched is on its feet as a zombie 1 s later
+export const SPLAT_TICKS = 30; // a blasted zombie of the horde is drawn falling apart for half a second
+export const GATE_GLOW = 1.4; // on Blackout an open gate glows faintly green this many tiles round
 
 // the laptop: B flies a plane over the arena that drops bombs (the owner's design, 18 November 2026). The robot
 // stands at its laptop while the plane is up. The plane is steered smoothly at any angle; its bombs fall, keep
@@ -1078,6 +1152,7 @@ export function createWorld(cfg: WorldConfig): World {
   }
 
   const roundTicks = Math.max(0, Math.floor(cfg.roundTicks ?? ROUND_TICKS));
+  const horde = !!cfg.horde && roundTicks > 0; // (the horde comes at 0:00: with no timer, never)
   const within = (v: number | undefined, lo: number, hi: number, dflt: number): number =>
     v === undefined || !Number.isFinite(v) ? dflt : Math.max(lo, Math.min(hi, Math.round(v)));
   const startBombs = within(cfg.startBombs, 1, MAX_BOMBS, 1);
@@ -1123,6 +1198,7 @@ export function createWorld(cfg: WorldConfig): World {
     angelHeld: 0,
     zombie: false,
     zombieDown: false,
+    infected: false,
     team: teamsOn ? cfg.teams![id] : -1,
     laptop: false,
     flying: 0,
@@ -1150,7 +1226,8 @@ export function createWorld(cfg: WorldConfig): World {
     tick: 0,
     roundTicks,
     shrinkTicks: Math.max(FALL_TICKS * 2, Math.floor(cfg.shrinkTicks ?? SHRINK_TICKS)),
-    ...shrinkPlan(w, h, tiles, roundTicks),
+    // (Zombies mode: no blocks fall, the horde comes in their place)
+    ...(horde ? { shrinkOrder: [], shrinkMain: 0, shrinkRings: [] } : shrinkPlan(w, h, tiles, roundTicks)),
     shrinkNext: 0,
     falling: [],
     drops: [],
@@ -1180,7 +1257,14 @@ export function createWorld(cfg: WorldConfig): World {
     decoys: [],
     wires: [],
     dark: !!cfg.dark,
+    hordeOn: horde,
+    hordeFrom: roundTicks,
+    hordeEnd: roundTicks + Math.max(FALL_TICKS * 2, Math.floor(cfg.shrinkTicks ?? SHRINK_TICKS)),
+    gates: [],
+    horde: [],
+    nextWalker: 1,
   };
+  if (horde) world.gates = planGates(world, cfg.seed);
   if (world.belts.length) world.beltFlip = BELT_FIRST[0] + Math.floor(beltRand(world) * (BELT_FIRST[1] - BELT_FIRST[0] + 1));
   if (rails.length) world.train = trainFrom(world, TRAIN_FIRST[0] + Math.floor(trainRand(world) * (TRAIN_FIRST[1] - TRAIN_FIRST[0] + 1)));
   return world;
@@ -1416,6 +1500,7 @@ function runTrain(world: World): void {
     const along = r.dir === 'h' ? d.x : d.y;
     if (Math.round(r.dir === 'h' ? d.y : d.x) === r.at && along > back - TRAIN_NOSE && along < front + TRAIN_NOSE) popDecoy(world, d);
   }
+  if (world.horde.length) trainHitsHorde(world, (x, y) => Math.round(r.dir === 'h' ? y : x) === r.at && (r.dir === 'h' ? x : y) > back - TRAIN_NOSE && (r.dir === 'h' ? x : y) < front + TRAIN_NOSE);
   const hit = (cx: number, cy: number): boolean => {
     const along = r.dir === 'h' ? cx : cy;
     return (r.dir === 'h' ? cy : cx) === r.at && along > back - 0.5 && along < front + 0.5;
@@ -1543,6 +1628,7 @@ export function blockLandTick(world: World, k: number): number {
 
 /** The ticks on which blocks start to fall after a quiet spell: when the timer reaches 0, and each overtime ring. */
 export function stageStarts(world: World): number[] {
+  if (world.hordeOn) return [world.hordeFrom, world.hordeEnd]; // (Zombies mode: the gates break open; sudden death)
   if (world.roundTicks <= 0 || !world.shrinkOrder.length) return [];
   return [0, ...world.shrinkRings].map((k) => blockLandTick(world, k) - FALL_TICKS);
 }
@@ -1648,6 +1734,8 @@ export function cloneWorld(w: World): World {
     tntLit: w.tntLit.map((t) => ({ ...t })),
     decoys: w.decoys.map((d) => ({ ...d })),
     wires: w.wires.map((o) => ({ ...o })),
+    gates: w.gates.map((g) => ({ ...g })),
+    horde: w.horde.map((z) => ({ ...z })),
     events: [],
     over: w.over ? { ...w.over } : null,
   };
@@ -2336,6 +2424,9 @@ function checkWires(world: World): void {
     }
     if (!o.armed) o.armed = !on;
     else if (by >= 0) tripWire(world, o, by);
+    else if (world.horde.some((z) => z.dead < 0 && Math.round(z.x) === o.cx && Math.round(z.y) === o.cy && (o.dir === 'h' ? Math.abs(z.y - o.cy) : Math.abs(z.x - o.cx)) <= WIRE_REACH)) {
+      tripWire(world, o, o.owner); // (a zombie of the horde walked into it: its stringer's blast)
+    }
   }
 }
 
@@ -2581,6 +2672,209 @@ function moveDrops(world: World): void {
 }
 
 
+// ---------------------------------------------------------------- Zombies mode: the horde
+
+/**
+ * Where the gates will break open, and when: the middle stretch of each side of the outer wall (clear of the
+ * corners, the railway's tunnels and signals, the belts' drives and the furnaces, which all sit on the third
+ * row and column from each edge or in the middle of a side wall), one side after another round the arena, the
+ * first two facing each other at 0:00, then one more every HORDE_GATE_EVERY. Four on a small arena, six on a
+ * bigger one. Picked from the round's seed, so every copy of an online round agrees.
+ */
+function planGates(world: World, seed: number): Gate[] {
+  const { w, h } = world;
+  const lineNear = (v: number, n: number): boolean => Math.abs(v - 3) <= 1 || Math.abs(v - (n - 4)) <= 1;
+  const midRow = Math.floor((h - 1) / 2);
+  const sides: { dir: Dir; spots: [number, number][] }[] = [
+    { dir: 2, spots: [] }, // the top wall, opening downwards
+    { dir: 1, spots: [] }, // the bottom wall, opening upwards
+    { dir: 4, spots: [] }, // the left wall, opening to the right
+    { dir: 3, spots: [] }, // the right wall, opening to the left
+  ];
+  for (let x = 2; x <= w - 3; x++) {
+    if (lineNear(x, w)) continue;
+    sides[0].spots.push([x, 0]);
+    sides[1].spots.push([x, h - 1]);
+  }
+  for (let y = 2; y <= h - 3; y++) {
+    if (lineNear(y, h) || y === midRow) continue;
+    sides[2].spots.push([0, y]);
+    sides[3].spots.push([w - 1, y]);
+  }
+  const count = w >= 17 ? 6 : 4;
+  let r = (seed ^ 0x2c1b3c6d) >>> 0;
+  const rand = (n: number): number => {
+    r = (Math.imul(r ^ (r >>> 16), 0x45d9f3b) + 0x6d2b79f5) >>> 0;
+    return n > 0 ? r % n : 0;
+  };
+  const gates: Gate[] = [];
+  const used = new Set<number>();
+  // the first two face each other (top and bottom, or left and right); then round the other sides in turn
+  const order = rand(2) ? [0, 1, 2, 3, 0, 1, 2, 3] : [2, 3, 0, 1, 2, 3, 0, 1];
+  for (const k of order) {
+    if (gates.length >= count) break;
+    const spots = sides[k].spots.filter(([x, y]) => !used.has(y * w + x) && !used.has(y * w + x - 1) && !used.has(y * w + x + 1) && !used.has((y - 1) * w + x) && !used.has((y + 1) * w + x));
+    if (!spots.length) continue;
+    const [cx, cy] = spots[rand(spots.length)];
+    used.add(cy * w + cx);
+    const dir = sides[k].dir;
+    const at = world.hordeFrom + Math.max(0, gates.length - 1) * HORDE_GATE_EVERY;
+    gates.push({ cx, cy, inX: cx + DX[dir], inY: cy + DY[dir], dir, openAt: at, nextAt: at });
+  }
+  return gates;
+}
+
+/** Is a gate open (the horde comes in through it) at (cx, cy) on the outer wall? */
+export function gateAt(world: World, cx: number, cy: number): Gate | undefined {
+  for (const g of world.gates) if (g.cx === cx && g.cy === cy && world.tick >= g.openAt) return g;
+  return undefined;
+}
+
+/** Can a zombie of the horde walk onto (cx, cy)? Open floor with no bomb on it. */
+function hordeCanWalk(world: World, cx: number, cy: number): boolean {
+  if (tileAt(world, cx, cy) !== FLOOR) return false;
+  for (const b of world.bombs) if (b.state === 'ground' && b.cx === cx && b.cy === cy) return false;
+  return true;
+}
+
+/** The robots the horde goes after: standing and not turned (decoys too: the horde cannot tell either). */
+function hordeTargets(world: World): { x: number; y: number }[] {
+  const out: { x: number; y: number }[] = [];
+  for (const p of world.players) if (p.alive && !p.zombie && !wonRound(world, p)) out.push(p);
+  for (const d of world.decoys) if (d.popped < 0) out.push(d);
+  return out;
+}
+
+/**
+ * The horde's tick: gates break open, zombies come in through them, and every zombie walks one step after the
+ * nearest robot, by the shortest way over open floor (worked out once a tick from all the robots at once), going
+ * round bombs and bricks. A zombie with nobody to reach shuffles about. Once the round is decided they stop.
+ */
+function hordeStep(world: World): void {
+  if (!world.hordeOn || world.over) return;
+  const t = world.tick;
+  for (const g of world.gates) {
+    if (t === g.openAt) {
+      // it breaks open: a brick or barrel right inside crumbles with it
+      const inner = tileAt(world, g.inX, g.inY);
+      if ((inner === SOFT || inner === TNT) && !world.burning.some((b) => b.cx === g.inX && b.cy === g.inY)) world.burning.push({ cx: g.inX, cy: g.inY, ttl: FLAME_TICKS });
+      world.events.push({ type: 'breach', cx: g.cx, cy: g.cy });
+    }
+    if (t < g.openAt || t < g.nextAt) continue;
+    const alive = world.horde.filter((z) => z.dead < 0).length;
+    const crowded = world.horde.some((z) => z.dead < 0 && ((z.tx === g.cx && z.ty === g.cy) || (z.tx === g.inX && z.ty === g.inY) || (Math.round(z.x) === g.inX && Math.round(z.y) === g.inY)));
+    if (alive >= HORDE_MAX || crowded || tileAt(world, g.inX, g.inY) !== FLOOR) continue; // (it waits at the gate)
+    world.horde.push({ id: world.nextWalker++, x: g.cx, y: g.cy, tx: g.inX, ty: g.inY, facing: g.dir, walk: 0, moving: true, born: t, dead: -1 });
+    g.nextAt = t + HORDE_SPAWN_EVERY;
+    world.events.push({ type: 'groan', cx: g.cx, cy: g.cy });
+  }
+  if (!world.horde.length) return;
+  // how far every tile is from the nearest robot, in steps over open floor
+  const { w, h } = world;
+  const dist = new Int16Array(w * h).fill(-1);
+  const queue: number[] = [];
+  for (const p of hordeTargets(world)) {
+    const i = Math.round(p.y) * w + Math.round(p.x);
+    if (dist[i] < 0) {
+      dist[i] = 0;
+      queue.push(i);
+    }
+  }
+  for (let q = 0; q < queue.length; q++) {
+    const i = queue[q];
+    const x = i % w;
+    const y = (i - x) / w;
+    for (let d = 1; d <= 4; d++) {
+      const nx = x + DX[d];
+      const ny = y + DY[d];
+      const n = ny * w + nx;
+      if (dist[n] >= 0 || !hordeCanWalk(world, nx, ny)) continue;
+      dist[n] = dist[i] + 1;
+      queue.push(n);
+    }
+  }
+  for (const z of world.horde) {
+    if (z.dead >= 0) continue;
+    if (z.x === z.tx && z.y === z.ty) {
+      // on a tile: on to the neighbouring one nearest a robot, if it is nearer than here (not one another
+      // zombie is on or heading for). In a fixed order that differs from zombie to zombie, so they spread out.
+      const here = tileAt(world, z.x, z.y) === FLOOR ? dist[z.y * w + z.x] : -1;
+      let best: Dir = 0;
+      let bestD = here < 0 ? 32767 : here;
+      for (let k = 0; k < 4; k++) {
+        const d = (((z.id + k) % 4) + 1) as Dir;
+        const nx = z.x + DX[d];
+        const ny = z.y + DY[d];
+        const dn = dist[ny * w + nx];
+        if (dn < 0 || dn >= bestD || !hordeCanWalk(world, nx, ny)) continue;
+        if (world.horde.some((o) => o !== z && o.dead < 0 && ((o.tx === nx && o.ty === ny) || (o.x === nx && o.y === ny)))) continue;
+        best = d;
+        bestD = dn;
+      }
+      if (!best && here < 0 && (t + z.id * 13) % 45 === 0) {
+        // nobody it can reach: it shuffles to a neighbouring tile now and then
+        const d = ((((t / 45) | 0) + z.id) % 4) + 1;
+        if (hordeCanWalk(world, z.x + DX[d], z.y + DY[d])) best = d as Dir;
+      }
+      if (best) {
+        z.tx = z.x + DX[best];
+        z.ty = z.y + DY[best];
+        z.facing = best;
+      }
+    }
+    const dx = z.tx - z.x;
+    const dy = z.ty - z.y;
+    z.moving = dx !== 0 || dy !== 0;
+    if (!z.moving) continue;
+    z.walk += HORDE_SPEED * 5.2; // (its walk, as a robot's: drawn by render.ts)
+    if (Math.abs(dx) <= HORDE_SPEED && Math.abs(dy) <= HORDE_SPEED) {
+      z.x = z.tx;
+      z.y = z.ty;
+    } else if (dx) z.x += dx > 0 ? HORDE_SPEED : -HORDE_SPEED;
+    else z.y += dy > 0 ? HORDE_SPEED : -HORDE_SPEED;
+  }
+}
+
+/**
+ * The horde against blasts, the train and the robots, after everything has moved: a blast kills a zombie of
+ * the horde where it is; a zombie (of the horde, or a robot it turned) that touches a robot standing turns it, and
+ * pops a decoy. Nothing touches the winner once the round is decided.
+ */
+function hordeTouches(world: World): void {
+  if (!world.hordeOn) return;
+  const t = world.tick;
+  for (const z of world.horde) {
+    if (z.dead < 0 && flameAt(world, Math.round(z.x), Math.round(z.y))) {
+      z.dead = t;
+      world.events.push({ type: 'splat', cx: Math.round(z.x), cy: Math.round(z.y) });
+    }
+  }
+  world.horde = world.horde.filter((z) => z.dead < 0 || t - z.dead < SPLAT_TICKS);
+  if (world.over) return;
+  const biters: { x: number; y: number; by: number }[] = [];
+  for (const z of world.horde) if (z.dead < 0) biters.push({ x: z.x, y: z.y, by: -1 });
+  // (a robot turned by a bite bites; a zombie of the Post-Mortem rule, with its bombs, does not)
+  for (const p of world.players) if (p.alive && p.zombie && p.infected && !p.zombieDown) biters.push({ x: p.x, y: p.y, by: p.id });
+  if (!biters.length) return;
+  const near = (a: { x: number; y: number }, b: { x: number; y: number }): boolean => Math.abs(a.x - b.x) < HORDE_TOUCH && Math.abs(a.y - b.y) < HORDE_TOUCH;
+  for (const p of world.players) {
+    if (!p.alive || p.zombie || p.safeTicks > 0 || wonRound(world, p)) continue;
+    const z = biters.find((b) => near(b, p));
+    if (z) knockOut(world, p, 'bite', z.by);
+  }
+  for (const d of world.decoys) if (d.popped < 0 && biters.some((b) => near(b, d))) popDecoy(world, d);
+}
+
+/** Zombies mode: the train runs over the zombies of the horde on its line too. */
+function trainHitsHorde(world: World, hits: (x: number, y: number) => boolean): void {
+  for (const z of world.horde) {
+    if (z.dead < 0 && hits(z.x, z.y)) {
+      z.dead = world.tick;
+      world.events.push({ type: 'splat', cx: Math.round(z.x), cy: Math.round(z.y) });
+    }
+  }
+}
+
 // ---------------------------------------------------------------- lives and angels
 
 /**
@@ -2605,6 +2899,17 @@ function knockOut(world: World, p: Player, cause: KnockCause, by: number): void 
     p.zombieDown = true;
     p.respawnAt = world.tick + ZOMBIE_DOWN_TICKS;
     world.events.push({ type: 'death', player: p.id, cause, by, out: false });
+    return;
+  }
+  if (cause === 'bite') {
+    // Zombies mode: bitten, it turns, whatever lives it had left, and gets up a zombie that only bites
+    p.lives = 0;
+    p.zombie = true;
+    p.infected = true;
+    p.zombieDown = false;
+    p.angel = false;
+    p.respawnAt = world.tick + TURN_TICKS;
+    world.events.push({ type: 'death', player: p.id, cause, by, out: true });
     return;
   }
   p.lives = Math.max(0, p.lives - 1);
@@ -2984,7 +3289,8 @@ export function step(world: World, inputs: (PlayerInput | undefined)[]): void {
         // a zombie gets up where it fell (or beside it, if that tile is taken now)
         const at = comeBackTile(world, { x: Math.round(p.x), y: Math.round(p.y) });
         bringBack(world, p, at.x, at.y);
-        Object.assign(p, { zombie: true, zombieDown: false, bombsMax: ZOMBIE_BOMBS, fire: ZOMBIE_FIRE, speed: 0, safeTicks: ZOMBIE_SAFE_TICKS });
+        // (one turned by a bite has no bombs: it only bites)
+        Object.assign(p, { zombie: true, zombieDown: false, bombsMax: p.infected ? 0 : ZOMBIE_BOMBS, fire: ZOMBIE_FIRE, speed: 0, safeTicks: ZOMBIE_SAFE_TICKS });
         world.events.push({ type: 'rise', player: p.id });
       } else if (p.respawnAt >= 0 && world.tick >= p.respawnAt && !world.over) {
         // a lost life comes back
@@ -3067,6 +3373,8 @@ export function step(world: World, inputs: (PlayerInput | undefined)[]): void {
 
   // the round timer: blocks start to fall, and land
   if (world.roundTicks > 0) fallBlocks(world);
+  // Zombies mode: the gates break open, the horde comes in and walks after the robots
+  if (world.hordeOn) hordeStep(world);
 
   // players against flames and items
   const comebacks: [Player, number, number, number][] = []; // angels coming back: the angel, where, and whose place
@@ -3112,6 +3420,8 @@ export function step(world: World, inputs: (PlayerInput | undefined)[]): void {
     }
     world.decoys = world.decoys.filter((d) => d.popped < 0 || world.tick - d.popped < POOF_TICKS);
   }
+  // Zombies mode: blasts kill zombies of the horde; a zombie's touch turns a robot
+  if (world.hordeOn) hordeTouches(world);
 
   for (const [angel, cx, cy, victim] of comebacks) {
     if (world.over) break;
@@ -3128,9 +3438,12 @@ export function step(world: World, inputs: (PlayerInput | undefined)[]): void {
     // (the ones left are all waiting to come back: let one come back first, so the winner is standing)
     const waitFor = still.length > 0 && !still.some((p) => p.alive);
     // everyone on one team: the round is over when nobody is left, or once the last falling block has landed
+    // Zombies mode: once the horde is coming, whoever is left has to last until its countdown runs out (unless
+    // nobody is left: a draw); after that it is sudden death, the last standing winning
+    const holding = world.hordeOn && world.tick >= world.hordeFrom && world.tick < world.hordeEnd && still.length > 0;
     const ended = world.coop
-      ? !still.length || (world.roundTicks > 0 && world.shrinkNext >= world.shrinkMain && !world.falling.length && !waitFor)
-      : oneSide(still) && world.players.length > 1 && !waitFor;
+      ? !still.length || (world.hordeOn ? world.tick >= world.hordeEnd && !waitFor : world.roundTicks > 0 && world.shrinkNext >= world.shrinkMain && !world.falling.length && !waitFor)
+      : oneSide(still) && world.players.length > 1 && !waitFor && !holding;
     if (ended) {
       if (world.overCountdown < 0) world.overCountdown = 45;
       else if (--world.overCountdown === 0) {

@@ -10,9 +10,9 @@
  *
  * It holds no game rules. Those are all in sim.ts.
  */
-import { createWorld, step, ticksLeft, wireSpot, World, PlayerInput, type Player, Dir, TICK_HZ, DEATH_TICKS, type GameEvent } from './sim';
+import { createWorld, step, ticksLeft, wireSpot, inRound, stageStarts, World, PlayerInput, type Player, Dir, TICK_HZ, DEATH_TICKS, type GameEvent } from './sim';
 import { Bot, BotLevel, BOT_LEVELS, LEVELS, createBot, botInput } from './bot';
-import { COLORS, NOBODY, botName, colorById, drawAngels, drawBarrel, drawFloor, drawSignalIcon, drawGround, drawHead, drawItemTile, drawStatic, drawDynamic, drawGhosts, drawWireIcon, groundKey, setMap, setOrangeFire, warmSprites } from './render';
+import { COLORS, NOBODY, botName, colorById, drawAngels, drawBarrel, drawFloor, drawSignalIcon, drawGround, drawHead, drawItemTile, drawStatic, drawDynamic, drawGhosts, drawWireIcon, drawZombieIcon, groundKey, setMap, setOrangeFire, warmSprites } from './render';
 import { drawBeltIcon } from './factory';
 import { Input, PadReader, pilotAim, typing } from './input';
 import { drawTitle, closeTitle, drawIcon } from './title';
@@ -124,12 +124,15 @@ const CRUSHED = -2;
 const TRAIN = -3;
 const TNT_BLAST = -4;
 const WIRE_BLAST = -5;
+const BITTEN = -6;
 /** With TNT_BLAST: who set the barrel off (-1 if nobody); with WIRE_BLAST, whose trip wire it was. */
 let tntBy = -1;
 /** true once this round's "blocks are falling" warning has sounded */
 let hurried = -1; // (the last stage of falling blocks whose start was sounded: 0 at 0:00, then each overtime ring)
 /** the angel tip has been shown this match (it says how angels play, the first time someone here is one) */
 let angelTipShown = false;
+/** the Zombies mode's tip, once a match */
+let hordeTipShown = false;
 /** the first laptop picked up here in a match gets a tip saying what it does */
 let laptopTipShown = false;
 /** the tip that a train is coming has been shown this match (the first time its bell rings) */
@@ -711,14 +714,18 @@ let timerKey = '';
  */
 function drawTimer(): void {
   if (world.over && timerKey) return; // the round is decided: the timer stops where it was
-  const left = ticksLeft(shownWorld());
+  const w = shownWorld();
+  let left = ticksLeft(w);
   if (left === Infinity) {
     timer.hidden = true;
     return;
   }
+  // Zombies mode: from 0:00 the timer counts the horde's countdown down, in zombie green; then sudden death
+  const horde = w.hordeOn && left <= 0 && w.tick < w.hordeEnd;
+  if (horde) left = w.hordeEnd - w.tick;
   const secs = Math.ceil(left / TICK_HZ);
   // at 0:00 the blocks start to fall, and the round goes on until someone wins
-  const state = left <= 0 ? 'done' : secs <= 10 ? 'last' : secs <= TIMER_WARN ? 'hurry' : '';
+  const state = horde ? (secs <= 10 ? 'horde last' : 'horde') : left <= 0 ? 'done' : secs <= 10 ? 'last' : secs <= TIMER_WARN ? 'hurry' : '';
   const key = `${secs}/${state}`;
   if (key === timerKey) return;
   timerKey = key;
@@ -941,7 +948,11 @@ function soundOf(e: GameEvent): void {
   else if (e.type === 'trip') {
     sfx.trip();
     shakeAt = clock;
-  }
+  } else if (e.type === 'breach') {
+    sfx.breach();
+    shakeAt = clock;
+  } else if (e.type === 'groan') sfx.groan();
+  else if (e.type === 'splat') sfx.splat();
 }
 
 /** One step of the game rules on this screen: read the input, then advance (below). */
@@ -981,7 +992,7 @@ function advance(inputs: (PlayerInput | undefined)[]): void {
       redrawStatic();
     } else if (e.type === 'death') {
       if (e.player === mi && e.out) {
-        blastedBy = e.cause === 'block' ? CRUSHED : e.cause === 'train' ? TRAIN : e.cause === 'tnt' ? TNT_BLAST : e.cause === 'wire' ? WIRE_BLAST : e.by;
+        blastedBy = e.cause === 'block' ? CRUSHED : e.cause === 'train' ? TRAIN : e.cause === 'tnt' ? TNT_BLAST : e.cause === 'wire' ? WIRE_BLAST : e.cause === 'bite' ? BITTEN : e.by;
         tntBy = e.by;
       }
       if (prefs.rumble && human(e.player)) padOf(e.player)?.rumble(1, 0.7, 380); // a strong shake: you are out
@@ -992,7 +1003,16 @@ function advance(inputs: (PlayerInput | undefined)[]): void {
   const firstZombie = world.players.findIndex((p, i) => (net ? i === mi : human(i)) && p.zombie && p.alive);
   if (firstZombie >= 0 && !angelTipShown) {
     angelTipShown = true;
-    showTip(couch() ? `${nameOf(firstZombie)}: a zombie! Small bombs only` : 'You are a zombie! Drop small bombs in their way');
+    // (turned by a bite in the Zombies mode: no bombs, only the touch)
+    if (world.players[firstZombie].infected) showTip(couch() ? `${nameOf(firstZombie)}: turned! Touch the others to turn them` : 'You are a zombie! Touch the others to turn them');
+    else showTip(couch() ? `${nameOf(firstZombie)}: a zombie! Small bombs only` : 'You are a zombie! Drop small bombs in their way');
+  }
+  // the Zombies mode: what the horde means, the first time it comes in a match, and when sudden death starts
+  if (world.hordeOn && !world.over) {
+    if (world.tick === world.hordeFrom && !hordeTipShown) {
+      hordeTipShown = true;
+      showTip(`Zombies! Survive ${Math.round((world.hordeEnd - world.hordeFrom) / TICK_HZ)} s. Their touch turns you`);
+    } else if (world.tick === world.hordeEnd && world.players.filter((p) => inRound(p)).length > 1) showTip('Sudden death: the last one standing wins');
   }
   if (!laptopTipShown) {
     const got = world.events.find((e) => e.type === 'pickup' && e.kind === 'laptop' && (net ? e.player === mi : human(e.player)));
@@ -1020,8 +1040,8 @@ function advance(inputs: (PlayerInput | undefined)[]): void {
     angelTipShown = true;
     showTip(couch() ? `${nameOf(firstAngel)}: an angel! Slide the wall, hold A to throw` : 'You are an angel! Slide the wall, hold A to throw');
   }
-  // the moment the first block starts to fall
-  const stage = world.falling.length ? [0, ...world.shrinkRings].indexOf(world.shrinkNext - 1) : -1;
+  // the moment the first block starts to fall (in the Zombies mode, the walls breaking open, and sudden death)
+  const stage = world.hordeOn ? stageStarts(world).filter((t) => world.tick >= t).length - 1 : world.falling.length ? [0, ...world.shrinkRings].indexOf(world.shrinkNext - 1) : -1;
   if (stage > hurried) {
     hurried = stage;
     sfx.hurry();
@@ -1089,6 +1109,7 @@ function howOut(): string {
   const me = world.players[myIdx()];
   const who = world.players[blastedBy];
   if (blastedBy === TRAIN) return 'The train hit you.';
+  if (blastedBy === BITTEN) return 'A zombie got you.';
   if (blastedBy === WIRE_BLAST) {
     const whose = world.players[tntBy];
     if (!whose) return 'Caught in a trip wire’s blast.';
@@ -1716,6 +1737,7 @@ function newMatch(again = true): void {
   roundNo = 0;
   matchWinner = -1;
   angelTipShown = false;
+  hordeTipShown = false;
   laptopTipShown = false;
   start();
 }
@@ -1989,7 +2011,10 @@ function showKey(): void {
   head('Power-ups');
   for (const [kind, name, what] of ITEM_NAMES) row(name, what, (g, s) => drawItemTile(g, kind, s * 0.08, s * 0.08, s * 0.84));
   head('In the arena');
-  row('Falling block', 'After the timer: a block lands on the marked tile. Move off!', (g, s) => {
+  if (world.hordeOn) {
+    // the Zombies mode: the horde in place of the falling blocks
+    row('Zombie', 'After the timer the walls break open and zombies come in. Their touch turns you into one. A blast gets rid of them.', drawZombieIcon);
+  } else row('Falling block', 'After the timer: a block lands on the marked tile. Move off!', (g, s) => {
     g.fillStyle = '#0e1220';
     g.fillRect(0, 0, s, s);
     g.fillStyle = 'rgba(0,0,0,0.55)';
@@ -2387,7 +2412,7 @@ function onRound(w: World, s: Seat[], score: Score, fresh: boolean): void {
     redrawStatic();
     return;
   }
-  if (fresh && roundNo <= 1) angelTipShown = laptopTipShown = decoyTipShown = wireTipShown = torchTipShown = false; // a new match
+  if (fresh && roundNo <= 1) angelTipShown = laptopTipShown = decoyTipShown = wireTipShown = torchTipShown = hordeTipShown = false; // a new match
   blastedBy = -1;
   hurried = -1;
   overShown = false;

@@ -124,6 +124,8 @@ export function slider(o: {
   text: (v: number) => string;
   /** the value in small type over the slider's circle, following it, in place of beside the name (the owner's ask for Settings › Controls) */
   onThumb?: boolean;
+  /** a name that changes with other settings (Closing in is Zombie countdown in the Zombies mode), put in on every refresh */
+  relabel?: () => string;
   /**
    * The usual setting, marked by a line across the bar (the owner's ask, 19 November 2026: every slider shows
    * where its default is). A function when it depends on something else, such as the arena picked.
@@ -188,6 +190,16 @@ export function slider(o: {
       minus.disabled = v <= o.min;
       plus.disabled = v >= o.max;
       if (hintEl) hintEl.textContent = hintText(o.hint);
+      if (o.relabel) {
+        const name = o.relabel();
+        const label = box.querySelector('.opt-label');
+        if (label && label.textContent !== name) {
+          label.textContent = name;
+          range.setAttribute('aria-label', name);
+          minus.setAttribute('aria-label', `Less ${name.toLowerCase()}`);
+          plus.setAttribute('aria-label', `More ${name.toLowerCase()}`);
+        }
+      }
     },
   };
 }

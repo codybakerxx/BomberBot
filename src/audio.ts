@@ -367,6 +367,29 @@ const sounds = {
     hiss({ kind: 'bandpass', from: 1800, to: 300, q: 1.4, dur: 0.8, vol: 0.2, at: 0.12, attack: 0.05 });
     hiss({ kind: 'lowpass', from: 600, to: 80, dur: 1.4, vol: 0.35, at: 0.1, attack: 0.1 });
   },
+  /** Zombies mode: a gate in the outer wall breaks open: stone cracking and rubble tumbling, a low thump */
+  breach: (): void => {
+    const p = vary(0.05);
+    hiss({ kind: 'highpass', from: 2400, dur: 0.06, vol: 0.3 });
+    voice({ type: 'sine', from: 90 * p, to: 34, dur: 0.6, vol: 0.7 });
+    hiss({ kind: 'lowpass', from: 1800 * p, to: 140, dur: 0.7, vol: 0.5, at: 0.02 });
+    // the rubble: a few knocks falling away
+    for (let k = 0; k < 4; k++) hiss({ kind: 'bandpass', from: 700 - k * 110, q: 3, dur: 0.07, vol: 0.18 - k * 0.03, at: 0.12 + k * 0.09 });
+  },
+  /** Zombies mode: a zombie comes in: a low groan, sliding down and wobbling */
+  groan: (): void => {
+    const p = vary(0.12);
+    voice({ type: 'sawtooth', from: 150 * p, to: 88 * p, dur: 0.85, vol: 0.09, attack: 0.18, lp: 700, lpTo: 300, wobble: [5.5, 7] });
+    voice({ type: 'triangle', from: 75 * p, to: 52 * p, dur: 0.8, vol: 0.12, attack: 0.2 });
+    hiss({ kind: 'bandpass', from: 500, to: 300, q: 2.5, dur: 0.7, vol: 0.05, attack: 0.25 });
+  },
+  /** Zombies mode: a zombie blasted: a wet crunch and bits clattering down */
+  splat: (): void => {
+    const p = vary(0.08);
+    hiss({ kind: 'bandpass', from: 900 * p, to: 260, q: 1.2, dur: 0.18, vol: 0.32 });
+    voice({ type: 'sine', from: 160 * p, to: 60, dur: 0.16, vol: 0.3 });
+    for (let k = 0; k < 3; k++) voice({ type: 'triangle', from: (1300 - k * 200) * p, to: (900 - k * 150) * p, dur: 0.04, vol: 0.05, at: 0.1 + k * 0.07 });
+  },
   /** knocked out: a robot powering down, wobbling as it goes */
   death: (): void => {
     voice({ type: 'sawtooth', from: 640, to: 55, dur: 0.75, vol: 0.14, lp: 2600, lpTo: 220, wobble: [11, 30] });

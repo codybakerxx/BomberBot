@@ -234,6 +234,25 @@ An earlier version dropped the blocks during the last minute of the timer, so th
 
 The blocks were made 20% faster on 11 November 2026, after play-testing: they took a minute at first, each 0.75 s in the air and about two thirds of a second apart. Both the time in the air and the gap between blocks were shortened by the same share.
 
+## The Zombies mode: the horde
+
+*`horde` in the round's config; `planGates`, `hordeStep`, `hordeTouches`, `knockOut` (a bite) and the end of `step` in sim.ts; drawn by `drawGate`, `drawWalker`, `drawTurning` in render.ts (the owner's design, 8 December 2026, his picks asked: the horde at 0:00, sudden death that keeps going, a robot bitten turned into a zombie that only infects)*
+
+Picked with the Match page's **Zombies** mode, or the **Zombie horde** switch under Round timer (it needs the timer). The round starts as any: a normal fight while the timer runs, and the last robot standing before 0:00 wins as ever. Then, in place of the falling blocks:
+
+- **At 0:00 the walls break open.** Gates break in the middle stretch of the outer wall's sides, clear of the corners, the railway's tunnels and signals, the belts' drives and the furnaces: the first two at 0:00, facing each other, then one more every **6 seconds** round the other sides, **4** in all on Mini and Standard, **6** on Big (`planGates`, `HORDE_GATE_EVERY`; picked from the round's seed). For two seconds before, cracks glowing green spread over each; it breaks with a crash, a brick or barrel right inside crumbling with it. **Robots cannot go through a gate**: its tile is still part of the wall; only the horde comes out of it.
+- **The horde.** Each open gate lets a zombie in every **6 seconds** (`HORDE_SPAWN_EVERY`), up to **8** in the arena at once (`HORDE_MAX`), each with a groan. A zombie of the horde is a turned robot in a grey-green of its own, arms out, sparking. It walks at half a robot's starting speed (`HORDE_SPEED`, 1.3 tiles a second) after the nearest robot still standing (a decoy too), by the shortest way over open floor, worked out for all of them at once each tick; it goes round bricks and bombs (it cannot walk over a bomb), and two do not walk onto the same tile. With nobody it can reach it shuffles about.
+- **A blast kills a zombie of the horde** (any blast: a bomb, a plane's bomb, TNT, a trip wire; the train too): it goes over and falls apart in half a second (`SPLAT_TICKS`), with a wet crunch. A zombie of the horde that walks into an armed trip wire sets it off: its stringer's blast.
+- **A zombie's touch turns you.** A zombie this near you, across and down (`HORDE_TOUCH` 0.55 of a tile), turns you, whatever lives you have left and shield or not (a robot just back after losing a life, blinking, is safe). You shudder for a second, flickering into a zombie's colours (`TURN_TICKS`), then get up a **zombie that only bites**: half speed, no bombs, no power-ups; your touch turns robots too. A blast knocks a turned robot down for 4 s; it gets up again where it fell. A turned robot is out of the round (a zombie of the Post-Mortem rule, with its bomb, does not bite).
+- **The countdown.** From 0:00 the timer counts the horde's countdown down, in zombie green: Closing in's length, which the Match page calls **Zombie countdown** in this mode (50 s the usual). Nobody wins while it runs, even alone: whoever is left has to last until it runs out. Everyone turned or out is a **draw**.
+- **Sudden death.** When it runs out with one robot (or side) left, that one wins. With more left, it is sudden death (a tip says so): the horde keeps coming, and each one out loses, until one is left.
+- No falling blocks, no overtime. The warning sound plays at 0:00 and again at sudden death; on Blackout the arena flashes red before each, and an open gate glows faintly green in the dark (`GATE_GLOW`). Everyone looks worried for the last 5 s of the timer and surprised as the gates break and as sudden death starts. A one-line tip the first time in a match: "Zombies! Survive 50 s. Their touch turns you"; turned, "You are a zombie! Touch the others to turn them".
+- Sounds: `breach` (a wall breaking open), `groan` (a zombie coming in), `splat` (a zombie blasted), in the **Zombies** group of Settings › Sound. The menu's Key shows a Zombie row in place of the Falling block.
+- Online it is played as any round: every page steps its own copy of the horde from the server's inputs (`PROTOCOL` 25).
+- The numbers (gates, how often, how many, the touch, the countdown) are Claude's, to be play-tested.
+
+<img src="screenshots/zombies.png" width="300" alt="The timer reads 0:45 in green. Two gates have broken open in the side walls, rubble on the floor inside them; grey-green zombies with their arms out walk in, and one robot shudders as it turns into a zombie">
+
 ## The Wild West's railway and TNT
 
 *`railLines`, `runTrain`, `trainFrom`, `trainSpan`, `tntBlast` and `lightTnt` in sim.ts; drawn in railway.ts. The owner's design, 25 November 2026.*
@@ -353,6 +372,7 @@ The numbers are Claude's, to be play-tested.
 - **Falling blocks in the dark** (the owner's ask, 28 November 2026: a warning light, a red flash right before they start): in the second before the blocks start to fall (at 0:00, and before each overtime ring) the arena flashes **red twice**, a quarter of a second each, lighting it like a white flash (`redFlash`, `RED_FLASH_TICKS`, `RED_FLASH_GAP`, `stageStarts`). A block in the air glows red over its tile, a little under a tile round (`FALL_GLOW`), so you see where it will land.
 - **Breaking marble** leaves white chips among the black ones, and white dust (the owner's ask, the same day).
 - **Flashlight** (power-up, Blackout only): lights **3 tiles** round you for **15 seconds** (`TORCH_REACH`, `TORCH_TICKS`); another one starts the 15 s again. A brick hides one 4% of the time on top of the usual mix (`TORCH_CHANCE`, as far as there is room), and every arena has at least two (`TORCH_SURE`), unless Power-up density is 0%. In **Custom power-ups** since 28 November 2026 (the owner's ask), last, saying Blackout only: switched off there are none; How often scales its 4% (Very rare a quarter, Lots double, `torches` in the round's config), and at Rare or Very rare none is made sure of (`torchSure`). A one-line tip the first time.
+- **Lights on** (the owner's ask, 8 December 2026): a switch under the map on the Match page, shown while Blackout is picked. On, Blackout keeps its look with the lights left on: it never goes dark, so no flash and no flashlights (`lightsOn` in the setup; `worldConfig` leaves `dark` out). It is part of the map, so Reset leaves it alone.
 - **CPU players are blind too:** they see a rival only while it is lit (`isLit`), and go after where they last saw it for 3 s (`SEEN_FOR` in bot.ts); they know the map and every bomb. Run with `DARK=1` in front of `experiments/cpu-matches.ts`: "blasted itself" 0 in every run (27 November 2026).
 
 <img src="screenshots/play-blackout.png" width="300" alt="Blackout as the round starts, lights on: black and white checks, chrome pyramid studs, black marble"> <img src="screenshots/play-blackout-dark.png" width="300" alt="Blackout in the dark: only a flashlight's circle round your robot and a glowing bomb show">
@@ -428,7 +448,7 @@ The numbers are Claude's, to be play-tested.
 - **Angels come back** (off by default): an angel whose bomb knocks a robot out comes back in its place, on that tile, with what a robot starts with, one life, and the same 2 seconds of safety. Without it, an angel stays an angel to the end of the round.
 - CPU players are angels too: they go along the wall to line up with the nearest robot, wind the throw up to its distance and let go, resting between throws (Beginner 2.5 s, Normal 1.2 s, Hard 0.4 s).
 
-**Zombies** (the owner's design: not an infection game, just something to do once out): a robot out of lives gets up again as a zombie where it fell, 2 seconds after the knockout (`ZOMBIE_RISE_TICKS`), once its knocked-out animation has played.
+**Zombies** (the owner's design: not an infection game, just something to do once out; the infection is the Zombies *mode*, The Zombies mode above): a robot out of lives gets up again as a zombie where it fell, 2 seconds after the knockout (`ZOMBIE_RISE_TICKS`), once its knocked-out animation has played.
 
 - It walks at half the starting speed (`ZOMBIE_SPEED`; the owner's ask, it was 75%), whatever it had collected, and drops one bomb at a time (`ZOMBIE_BOMBS`) with a 1-tile blast (`ZOMBIE_FIRE`), to get in the others' way. It walks over power-ups without picking them up.
 - A blast or a falling block knocks it down for 4 seconds (`ZOMBIE_DOWN_TICKS`); it gets up again where it fell (beside it, if that tile is taken), and blasts leave it be for a second after (`ZOMBIE_SAFE_TICKS`).
@@ -480,6 +500,13 @@ All of these are named constants near the top of `src/sim.ts`. Changing one chan
 | `ANGEL_BOMBS` | 1 | An angel's bombs out at once |
 | `ZOMBIE_RISE_TICKS` | 120 (2 s) | A robot out of lives gets up as a zombie this long after the knockout |
 | `ZOMBIE_DOWN_TICKS` | 240 (4 s) | A zombie knocked down gets up again this long after |
+| `HORDE_GATE_EVERY` | 360 (6 s) | The Zombies mode: after the first two at 0:00, another gate breaks open this long after the one before |
+| `HORDE_SPAWN_EVERY` | 360 (6 s) | Each open gate lets a zombie of the horde in this often |
+| `HORDE_MAX` | 8 | Zombies of the horde in the arena at once, at most |
+| `HORDE_SPEED` | half of `BASE_SPEED` (1.3 tiles a second) | How fast the horde walks |
+| `HORDE_TOUCH` | 0.55 of a tile | A zombie this near a robot, across and down, turns it |
+| `TURN_TICKS` | 60 (1 s) | A robot bitten is on its feet as a zombie this long after |
+| `SPLAT_TICKS` | 30 (0.5 s) | A blasted zombie of the horde falls apart for this long |
 | `ZOMBIE_SPEED` | 0.5 | A zombie's speed, as a share of the starting speed |
 | `ZOMBIE_FIRE`, `ZOMBIE_BOMBS` | 1, 1 | A zombie's blast, and its bombs out at once |
 | `ZOMBIE_SAFE_TICKS` | 60 (1 s) | Blasts leave a zombie be this long after it gets up |
@@ -536,20 +563,22 @@ Starting values for every player are set in `createWorld`: 1 bomb, a blast 1 til
 
 The host can change these before a match. Left alone, every one is the usual rule described above.
 
-**Modes** (the owner's ask, 23 November 2026; Item Drop added 24 November 2026): four bubbles in one row that scrolls sideways, between the map and the rules put in a whole set of rules at once (`MODES`, `classicRules`, `hardcoreRules`, `itemDropRules`, `rollRules` in setup.ts). Each keeps Rounds to win as it is; any rule changed by hand afterwards makes it Custom (no bubble lit, "Custom" beside the heading).
+**Modes** (the owner's ask, 23 November 2026; Item Drop added 24 November 2026, Zombies 8 December 2026): five bubbles in one row that scrolls sideways, between the map and the rules put in a whole set of rules at once (`MODES`, `classicRules`, `hardcoreRules`, `itemDropRules`, `zombieRules`, `rollRules`, `modeRules` in setup.ts). Each keeps Rounds to win as it is; any rule changed by hand afterwards makes it Custom (no bubble lit, "Custom" beside the heading).
 
 | Mode | Rules |
 |---|---|
 | Classic (the default) | The usual rules for the size picked |
 | Hardcore | Classic, but everyone starts with 8 bombs, a blast of 8 and top speed (a custom start at the most), and the glove half as common: Custom power-ups with the glove at Rare (about 2.7% of power-ups, 1.3 an arena on Standard, none at all in about 3 in 10; the owner's ask, 23 November 2026; it was Very rare for an evening, 1.2%, 0.6 an arena). Bricks, Power-up density, the rest of the mix, the timer and closing in as in Classic. (The first Hardcore also packed the bricks, made every brick a power-up and closed in Fast; the owner found it too hardcore the same evening) |
 | Item Drop | Classic, but with **Item drop** on and power-ups much rarer: Power-up density 20% (`ITEM_DROP_SHARE`; Classic has 60%), about 16 on Standard in place of 49. A robot knocked out drops what it collected, so most power-ups are won off other robots (the owner's ask, 24 November 2026) |
-| Random | Every rule picked at random and shown on the Match page: timer on 85% of the time, 0:45 to 3:00, any closing-in speed; 1 life (60%), 2 or 3; Post-Mortem on 35% of the time; bricks 40 to 100%; power-ups 30 to 100%; a custom mix 40% of the time; a custom start 40% of the time (up to 5 bombs, a blast of 5, +3 speed); Item drop 30% of the time. Picked again for every new match: on Rematch and Restart, and on coming back to the lobby; Start plays the rules shown. A tap on Random picks again. Online the server picks |
+| Zombies | Classic, but at 0:00 the walls break open and a horde of zombies comes in, in place of the falling blocks: survive it until its countdown runs out, then sudden death (see The Zombies mode; the owner's design, 8 December 2026) |
+| Random | Every rule picked at random and shown on the Match page: timer on 85% of the time, 0:45 to 3:00, any closing-in speed; the zombie horde 20% of the time (with a timer); 1 life (60%), 2 or 3; Post-Mortem on 35% of the time; bricks 40 to 100%; power-ups 30 to 100%; a custom mix 40% of the time; a custom start 40% of the time (up to 5 bombs, a blast of 5, +3 speed); Item drop 30% of the time. Picked again for every new match: on Rematch and Restart, and on coming back to the lobby; Start plays the rules shown. A tap on Random picks again. Online the server picks |
 
 | Setting | Choices | What it changes |
 |---|---|---|
 | Arena | Compact 11×9, Classic 13×11, Big 15×13 | The size of the arena (`cols`, `rows`). Picking one also puts in its round length and closing-in speed: Compact 1:00 and Quick, Classic 1:30 and Normal, Big 2:00 and Normal |
 | Round timer | On or off; 0:30 to 5:00 in steps of 15 seconds | `roundTicks`. Off: no timer and no falling blocks; a round lasts until one robot is left |
-| Closing in | Very slow 75 s, Slow 60 s, Normal 50 s, Quick 42 s, Fast 32 s | How long the falling blocks take (`shrinkTicks`). Compact has 60 blocks to fall, Classic 94, Big 134 |
+| Zombie horde | On or off (on in the Zombies mode); under Round timer | `horde`. At 0:00 the horde comes in place of the falling blocks (see The Zombies mode). Only with the timer on |
+| Closing in (Zombie countdown with the horde on) | Very slow 75 s, Slow 60 s, Normal 50 s, Quick 42 s, Fast 32 s | How long the falling blocks take (`shrinkTicks`). Compact has 60 blocks to fall, Classic 94, Big 134. With the horde, how long its countdown runs, shown in seconds |
 | Rounds to win | 1 to 9 | The match ends when someone reaches it |
 | Brick density | 0% (None) to 100% of the open floor, in steps of 5%; 80% the usual | `softDensity` (see The arena): the share of the open floor that starts as bricks; the corners the robots start in stay clear. (It was Bricks, five steps: Few 50%, Some 65%, Normal 78%, Lots 86%, Packed 93%, until 19 November 2026; then steps of 1% with 78% the usual for a few hours; a saved percentage goes to the nearest 5%) |
 | Power-up density | 0% (None) to 100% of the bricks, in steps of 5%; 60% the usual | How many bricks hide a power-up (`itemChance` adds up to it). The line under it counts them in the arena pictured. None: no power-ups at all, not even the boot, glove and laptop every arena otherwise gets |

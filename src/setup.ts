@@ -274,6 +274,17 @@ export interface MatchSetup {
   rolledKey: string;
   /** Item Drop (the owner's ask, 24 November 2026): a robot knocked out drops the power-ups it collected */
   itemDrop: boolean;
+  /**
+   * Zombie horde (the Zombies mode; the owner's design, 8 December 2026): at 0:00, in place of the falling
+   * blocks, gates break open in the outer wall and a horde of zombies comes in; Closing in is then how long
+   * the horde's countdown runs. Only with the round timer on.
+   */
+  horde: boolean;
+  /**
+   * Blackout's Lights on (the owner's ask, 8 December 2026): the map's look with the lights left on, so it
+   * never goes dark (no flash, no flashlights). Part of the map, like the map itself: Reset leaves it alone.
+   */
+  lightsOn: boolean;
 }
 
 /** The colours a team can have. A team is known by its colour: the Red team, the Green team... */
@@ -659,6 +670,8 @@ export function defaultSetup(myColor: string): MatchSetup {
     randomRules: false,
     rolledKey: '',
     itemDrop: false,
+    horde: false,
+    lightsOn: false,
   };
 }
 
@@ -677,7 +690,7 @@ export function pickArena(s: MatchSetup, id: ArenaId): void {
  */
 export function defaultRules(s: MatchSetup, myColor: string): MatchSetup {
   // (the Players page's settings stay: the players, Randomize CPUs and the teams)
-  const out = { ...defaultSetup(myColor), cpus: s.cpus, map: s.map, randEmotes: s.randEmotes, randLevels: s.randLevels, teamsOn: s.teamsOn, seats: s.seats, rowTeams: s.rowTeams, teams: s.teams, ownTeams: s.ownTeams, teamSize: s.teamSize, friendlyFire: s.friendlyFire };
+  const out = { ...defaultSetup(myColor), cpus: s.cpus, map: s.map, lightsOn: s.lightsOn, randEmotes: s.randEmotes, randLevels: s.randLevels, teamsOn: s.teamsOn, seats: s.seats, rowTeams: s.rowTeams, teams: s.teams, ownTeams: s.ownTeams, teamSize: s.teamSize, friendlyFire: s.friendlyFire };
   pickArena(out, s.arena);
   return out;
 }
@@ -688,7 +701,7 @@ export function defaultRules(s: MatchSetup, myColor: string): MatchSetup {
  * `defaultRules` puts back is in one group (tests/room.test.ts checks).
  */
 export const RULE_GROUPS = {
-  time: ['timerOn', 'roundSecs', 'closeIn'],
+  time: ['timerOn', 'horde', 'roundSecs', 'closeIn'],
   winning: ['firstTo'],
   lives: ['lives', 'postMortem', 'afterlife', 'angelsBack'],
   arena: ['brickShare', 'itemShare', 'itemDrop', 'itemsOn', 'itemOn', 'items'],
@@ -723,6 +736,7 @@ export const MODES = [
   { id: 'hardcore', name: 'Hardcore', line: 'Maxed start' },
   { id: 'random', name: 'Random', line: 'New each match' },
   { id: 'itemdrop', name: 'Item Drop', line: 'Loot the fallen' },
+  { id: 'zombies', name: 'Zombies', line: 'Survive the horde' },
 ] as const;
 export type ModeId = (typeof MODES)[number]['id'];
 const MODE_KEYS = (Object.keys(RULE_GROUPS) as RuleGroup[]).filter((g) => g !== 'winning').flatMap((g) => [...RULE_GROUPS[g]]);
@@ -772,6 +786,7 @@ export function rollRules(s: MatchSetup, random: () => number): MatchSetup {
   out.afterlife = out.postMortem ? (yes(0.5) ? 'angel' : 'zombie') : 'watch';
   out.angelsBack = out.afterlife === 'angel' && yes(0.5);
   out.itemDrop = yes(0.3);
+  out.horde = out.timerOn && yes(0.2);
   out.brickShare = int(40, BRICK_SHARE_MAX, BRICK_SHARE_STEP);
   out.itemShare = int(30, 100, ITEM_SHARE_STEP);
   out.itemsOn = yes(0.4);
@@ -802,6 +817,25 @@ export function itemDropRules(s: MatchSetup, myColor: string): MatchSetup {
   return out;
 }
 
+/**
+ * Zombies (the owner's design, 8 December 2026): Classic, but at 0:00 the horde comes in place of the falling
+ * blocks (`horde`): survive it until its countdown runs out, then sudden death.
+ */
+export function zombieRules(s: MatchSetup, myColor: string): MatchSetup {
+  const out = classicRules(s, myColor);
+  out.horde = true;
+  return out;
+}
+
+/** A mode's rules for this setup (Random picks them, with `random`). */
+export function modeRules(id: ModeId, s: MatchSetup, myColor: string, random: () => number): MatchSetup {
+  if (id === 'hardcore') return hardcoreRules(s, myColor);
+  if (id === 'itemdrop') return itemDropRules(s, myColor);
+  if (id === 'zombies') return zombieRules(s, myColor);
+  if (id === 'random') return rollRules(s, random);
+  return classicRules(s, myColor);
+}
+
 /** Which mode a setup's rules are: the bubble lit on the Match page, or 'custom' for none. */
 export function modeOf(s: MatchSetup, myColor: string): ModeId | 'custom' {
   if (s.randomRules && rulesKey(s) === s.rolledKey) return 'random';
@@ -809,6 +843,7 @@ export function modeOf(s: MatchSetup, myColor: string): ModeId | 'custom' {
   if (k === rulesKey(classicRules(s, myColor))) return 'classic';
   if (k === rulesKey(hardcoreRules(s, myColor))) return 'hardcore';
   if (k === rulesKey(itemDropRules(s, myColor))) return 'itemdrop';
+  if (k === rulesKey(zombieRules(s, myColor))) return 'zombies';
   return 'custom';
 }
 
@@ -897,6 +932,8 @@ export function worldConfig(s: MatchSetup, myColor: string, seed: number, guests
     angels: afterlifeOf(s) !== 'angel' ? 'off' : s.angelsBack ? 'revive' : 'on',
     zombies: afterlifeOf(s) === 'zombie',
     itemDrop: s.itemDrop,
+    // Zombies: at 0:00 the horde, in place of the falling blocks (only with a timer)
+    ...(s.horde && s.timerOn ? { horde: true } : {}),
     // the Wild West's railway and TNT (the owner's ask, 25 November 2026): part of the map, on every size
     ...(s.map === 'western' ? { rails: true, tnt: true } : {}),
     // Frozen Lake's ice (the owner's ask, 25 November 2026): robots and bombs slide, bombs bounce
@@ -906,7 +943,8 @@ export function worldConfig(s: MatchSetup, myColor: string, seed: number, guests
     // Blackout: pitch black, with the flash and the flashlight (the owner's design, 27 November 2026)
     // (the flashlight in Custom power-ups, the owner's ask, 28 November 2026: switched off, none; at Rare or
     // Very rare, none made sure of, like any kind)
-    ...(s.map === 'blackout' ? { dark: true, ...(s.itemsOn ? { torches: s.itemOn.torch === false ? 0 : ITEM_AMOUNTS[s.items.torch].times, torchSure: s.itemOn.torch !== false && s.items.torch >= ITEM_NORMAL ? TORCH_SURE : 0 } : {}) } : {}),
+    // (Lights on: the look, never dark, and so no flash and no flashlights)
+    ...(s.map === 'blackout' && !s.lightsOn ? { dark: true, ...(s.itemsOn ? { torches: s.itemOn.torch === false ? 0 : ITEM_AMOUNTS[s.items.torch].times, torchSure: s.itemOn.torch !== false && s.items.torch >= ITEM_NORMAL ? TORCH_SURE : 0 } : {}) } : {}),
   };
 }
 
@@ -926,6 +964,8 @@ export function summary(s: MatchSetup, guests = 0): string {
   const mode = modeOf(s, ''); // (the players play no part in it)
   if (mode === 'hardcore') parts.splice(2, 0, 'Hardcore');
   if (mode === 'random') parts.splice(2, 0, 'Random rules');
+  if (s.horde && s.timerOn) parts.splice(2, 0, 'Zombie horde');
+  if (s.map === 'blackout' && s.lightsOn) parts.splice(2, 0, 'Lights on');
   if (s.teamsOn) parts.push(s.friendlyFire ? 'Teams, friendly fire' : 'Teams');
   if (s.lives > 1) parts.push(`${s.lives} lives`);
   if (afterlifeOf(s) === 'angel') parts.push(s.angelsBack ? 'Angels come back' : 'Angels');
@@ -987,6 +1027,8 @@ export function readSetup(raw: unknown, myColor: string, colorIds: string[]): Ma
   out.itemShare -= out.itemShare % ITEM_SHARE_STEP;
   if (typeof r.itemsOn === 'boolean') out.itemsOn = r.itemsOn;
   if (typeof r.itemDrop === 'boolean') out.itemDrop = r.itemDrop;
+  if (typeof r.horde === 'boolean') out.horde = r.horde;
+  if (typeof r.lightsOn === 'boolean') out.lightsOn = r.lightsOn;
   out.itemOn = { ...d.itemOn };
   if (r.items && typeof r.items === 'object') {
     // (saved before Very rare, version 7 and below: Off, Rare, Normal, Lots were steps 0 to 3)
@@ -1065,6 +1107,9 @@ export const SOUND_NAMES: [string, string][] = [
   ['poof', 'Decoy popped'],
   ['wire', 'Trip wire strung'],
   ['trip', 'Trip wire set off'],
+  ['breach', 'Wall breaking open'],
+  ['groan', 'Zombie coming in'],
+  ['splat', 'Zombie blasted'],
 ];
 
 /**
@@ -1080,6 +1125,7 @@ export const SOUND_GROUPS: [string, string[]][] = [
   ['Factory belts', ['alarm', 'reverse']],
   ['Decoys and trip wires', ['decoy', 'poof', 'wire', 'trip']],
   ['Blackout', ['flash']],
+  ['Zombies', ['breach', 'groan', 'splat']],
 ];
 
 /**

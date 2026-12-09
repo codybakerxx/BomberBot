@@ -77,10 +77,7 @@ import {
   groupIsDefault,
   resetGroup,
   MODES,
-  classicRules,
-  hardcoreRules,
-  itemDropRules,
-  rollRules,
+  modeRules,
   modeOf,
   settleMode,
   type ModeId,
@@ -1477,9 +1474,7 @@ export function createLobby(host: LobbyHost): {
       if (!canEdit() || s().arena === a.id) return;
       const was = modeOf(s(), host.myColor);
       pickArena(s(), a.id); // (the arena's own round length and closing in: Classic stays Classic)
-      if (was === 'hardcore') host.setup = hardcoreRules(s(), host.myColor);
-      if (was === 'itemdrop') host.setup = itemDropRules(s(), host.myColor);
-      if (was === 'random') host.setup = rollRules(s(), Math.random);
+      if (was !== 'custom' && was !== 'classic') host.setup = modeRules(was, s(), host.myColor, Math.random);
       changed();
     });
     $('sizePick').append(b);
@@ -1496,7 +1491,7 @@ export function createLobby(host: LobbyHost): {
     b.addEventListener('click', () => {
       if (!canEdit()) return;
       if (m.id !== 'random' && modeOf(s(), host.myColor) === m.id) return;
-      host.setup = m.id === 'classic' ? classicRules(s(), host.myColor) : m.id === 'hardcore' ? hardcoreRules(s(), host.myColor) : m.id === 'itemdrop' ? itemDropRules(s(), host.myColor) : rollRules(s(), Math.random);
+      host.setup = modeRules(m.id, s(), host.myColor, Math.random);
       changed();
       for (const box of $('rules').querySelectorAll<HTMLElement>('.set-group')) {
         box.classList.remove('was-reset');
@@ -1625,7 +1620,7 @@ export function createLobby(host: LobbyHost): {
     group('Round time', '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9.5 2.5h5"/>', [
       toggle({
         label: 'Round timer',
-        hint: 'When it runs out, blocks fall in from the edge',
+        hint: () => (s().horde ? 'When it runs out, zombies break in from the edge' : 'When it runs out, blocks fall in from the edge'),
         get: () => s().timerOn,
         set: (v) => {
           s().timerOn = v;
@@ -1646,9 +1641,22 @@ export function createLobby(host: LobbyHost): {
             },
             text: clockText,
           }),
+          toggle({
+            // the Zombies mode's own rule (the owner's design, 8 December 2026)
+            label: 'Zombie horde',
+            hint: 'At 0:00 the walls break open and zombies come in, in place of falling blocks. Their touch turns you.',
+            get: () => s().horde,
+            set: (v) => {
+              s().horde = v;
+              changed();
+            },
+            offText: 'At 0:00 blocks fall in from the edge.',
+          }),
           slider({
             label: 'Closing in',
+            relabel: () => (s().horde ? 'Zombie countdown' : 'Closing in'),
             hint: () => {
+              if (s().horde) return `Survive the zombies for ${CLOSE_IN[s().closeIn].secs} seconds. Then sudden death: the last one standing wins.`;
               const pw = previewWorld();
               const [kw, kh] = keptSize(pw.w, pw.h); // (9 by 7 on Standard, 7 by 5 on Mini and Big)
               return `The blocks take ${CLOSE_IN[s().closeIn].secs} seconds to fall. A ${kw} by ${kh} area in the middle stays open.`;
@@ -1661,7 +1669,7 @@ export function createLobby(host: LobbyHost): {
               s().closeIn = v;
               changed();
             },
-            text: (v) => CLOSE_IN[v].name,
+            text: (v) => (s().horde ? `${CLOSE_IN[v].secs} s` : CLOSE_IN[v].name),
           }),
         ],
       }),
@@ -1822,6 +1830,19 @@ export function createLobby(host: LobbyHost): {
     ], groupReset('start')),
   ];
   const refreshRules = mount($('rules'), rules);
+  // the map's own switches, shown under it on that map: Blackout's Lights on (the owner's ask, 8 December 2026)
+  const refreshMapOpts = mount($('mapOpts'), [
+    toggle({
+      label: 'Lights on',
+      hint: 'Blackout with the lights left on: it never goes dark',
+      get: () => s().lightsOn,
+      set: (v) => {
+        s().lightsOn = v;
+        changed();
+      },
+      offText: 'Pitch black, with a flash now and then and flashlights to find.',
+    }),
+  ]);
   $('rulesReset').addEventListener('click', () =>
     confirmFirst('Reset all settings?', `Every match setting under the map (round time, winning, lives, arena and start items) goes back to the defaults for the ${arenaOf(s()).name} arena. The map, its size and your players stay as they are.`, 'Reset all', (yes) => {
       if (!yes) return;
@@ -2017,6 +2038,8 @@ export function createLobby(host: LobbyHost): {
       b.setAttribute('aria-label', `${m.name} mode: ${m.line}${on ? ', on' : ''}${on && m.id === 'random' && canEdit() ? '. Tap for new rules' : ''}`);
     }
     refreshRules();
+    $('mapOpts').hidden = s().map !== 'blackout';
+    if (!$('mapOpts').hidden) refreshMapOpts();
     // whether Start can be pressed
     // Start at the end of the Match page, Next › at the end of the Players page (lit once you are ready;
     // not needed on a wide screen, which shows both pages)
@@ -2051,6 +2074,7 @@ export function createLobby(host: LobbyHost): {
     const ro = !canEdit() || !!room?.waiting;
     document.querySelector<HTMLElement>('#lobbyMatch .panel.arena')!.inert = !canEdit();
     $('rules').inert = !canEdit();
+    $('mapOpts').inert = !canEdit();
     $('allCpus').inert = !canEdit();
     $('lobbyMatch').classList.toggle('readonly', !canEdit());
     $('rulesReset').hidden = !canEdit();

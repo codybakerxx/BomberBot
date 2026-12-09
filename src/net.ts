@@ -22,7 +22,7 @@ import type { BotLevel } from './bot';
  * The version of these messages. A page says it in `hello`; the server turns away a page with another (one
  * left open from before an update), telling it to reload. Raise it whenever a message changes its meaning.
  */
-export const PROTOCOL = 24; // 3: the laptop's plane (steering in the inputs, planes and falling bombs in the world); 4: the plane slower, turning less, flying longer; 5: Power-ups (itemShare in the setup), and a custom mix is only which kinds; 6: Brick density (brickShare) and a switch for each kind (itemOn); 7: the area the falling blocks leave is a clean rectangle on every size (9 by 7 on Standard); 8: the plane with one bomb, 6 s, off towards the middle, turning tighter, and the blocks falling faster; 9: the input mask keeps the plane's steering (it was wiped), and the Mode bubbles (randomRules, rolledKey in the setup); 10: the kinds every arena is sure to have (`sure` in the round's config: not one set to Rare or Very rare); 11: Item drop (itemDrop in the setup and the round's config), quick chat (`chat`), the plane faster and turning tighter; 12: the Wild West's railway and TNT (`rails`, `tnt` in the round's config; the train and lit TNT in the world); 13: bricks on the railway (a train smashes them), trains every 8 to 12 s; 14: the Frozen Lake map (`ice` in the round's config: robots and bombs slide, bombs bounce); 15: the ice more slippery (ICE_GRIP), bombs sliding further; 16: the Factory map (`belts` in the round's config: conveyor belts carry robots and bombs, and turn round now and then); 17: the decoy and trip wire power-ups (decoys and wires in the world, trip wires held, two more kinds in the setup's mix); 18: a bomb's fuse 2.58 s (155 ticks); 19: the Blackout map (`dark` in the round's config) and the flashlight power-up (`torchTicks`); 20: Blackout's flash every 5 s for 0.7 s; 21: every 3 s for 0.8 s; 22: a 0.25 s pause after a throw before the glove lifts or throws again (`throwWait`); 23: that pause 0.15 s; 24: overtime (the rectangle in the middle closes ring by ring, 30 s apart: shrinkMain, shrinkRings)
+export const PROTOCOL = 25; // 3: the laptop's plane (steering in the inputs, planes and falling bombs in the world); 4: the plane slower, turning less, flying longer; 5: Power-ups (itemShare in the setup), and a custom mix is only which kinds; 6: Brick density (brickShare) and a switch for each kind (itemOn); 7: the area the falling blocks leave is a clean rectangle on every size (9 by 7 on Standard); 8: the plane with one bomb, 6 s, off towards the middle, turning tighter, and the blocks falling faster; 9: the input mask keeps the plane's steering (it was wiped), and the Mode bubbles (randomRules, rolledKey in the setup); 10: the kinds every arena is sure to have (`sure` in the round's config: not one set to Rare or Very rare); 11: Item drop (itemDrop in the setup and the round's config), quick chat (`chat`), the plane faster and turning tighter; 12: the Wild West's railway and TNT (`rails`, `tnt` in the round's config; the train and lit TNT in the world); 13: bricks on the railway (a train smashes them), trains every 8 to 12 s; 14: the Frozen Lake map (`ice` in the round's config: robots and bombs slide, bombs bounce); 15: the ice more slippery (ICE_GRIP), bombs sliding further; 16: the Factory map (`belts` in the round's config: conveyor belts carry robots and bombs, and turn round now and then); 17: the decoy and trip wire power-ups (decoys and wires in the world, trip wires held, two more kinds in the setup's mix); 18: a bomb's fuse 2.58 s (155 ticks); 19: the Blackout map (`dark` in the round's config) and the flashlight power-up (`torchTicks`); 20: Blackout's flash every 5 s for 0.7 s; 21: every 3 s for 0.8 s; 22: a 0.25 s pause after a throw before the glove lifts or throws again (`throwWait`); 23: that pause 0.15 s; 24: overtime (the rectangle in the middle closes ring by ring, 30 s apart: shrinkMain, shrinkRings); 25: the Zombies mode (`horde` in the round's config: gates, the horde and turned robots in the world) and Blackout's Lights on (no `dark`)
 
 /** Room codes: four letters, without the ones easily mixed up (I, O) or that spell words easily (vowels). */
 export const CODE_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ';
@@ -183,7 +183,7 @@ export function worldHash(w: World): number {
     num(p.throwWait);
     num(p.respawnAt);
     num(p.angel ? p.angelS : -1);
-    num(p.zombie ? (p.zombieDown ? 2 : 1) : 0);
+    num(p.zombie ? (p.zombieDown ? 2 : 1) + (p.infected ? 4 : 0) : 0);
     num(p.shieldTicks + p.curseTicks * 4096);
     if (w.dark) num(p.torchTicks);
     num(p.laptop ? 1 : 0);
@@ -230,6 +230,16 @@ export function worldHash(w: World): number {
   num(w.tntLit.length);
   num(w.train ? w.train.warnAt * 8 + w.train.line * 2 + (w.train.dir > 0 ? 1 : 0) : -1);
   if (w.belts.length) num(w.beltFlip * 2 + (w.beltWay > 0 ? 1 : 0)); // (the Factory: when the belts turn round next, and which way they run)
+  if (w.hordeOn) {
+    // Zombies mode: the horde (where each zombie is, and whether a blast got it) and when each gate sends the next
+    num(w.horde.length);
+    for (const z of w.horde) {
+      num(z.x);
+      num(z.y);
+      num(z.dead);
+    }
+    for (const g of w.gates) num(g.nextAt);
+  }
   num(w.over ? w.over.winner : -2);
   return h >>> 0;
 }

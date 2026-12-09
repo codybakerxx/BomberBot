@@ -15,7 +15,7 @@ export { warmRobots } from './robot';
 import { drawBarrel, drawCrossing, drawLitTnt, drawRails, drawTrain, railWalls } from './railway';
 import { drawFactory, drawFactoryLive, drawMachine, drawBox, drawPlate, boxOnBelt } from './factory';
 import { drawCheck, drawStud, drawMarble, drawDark } from './blackout';
-import { World, FLOOR, HARD, SOFT, TNT, wallJoined, stageStarts, FLAME_TICKS, DEATH_TICKS, GHOST_TICKS, SHIELD_GRACE_TICKS, FALL_TICKS, TICK_HZ, ItemKind, Player, Bomb, FLY_TICKS_PER_TILE, THROW_TILES, FUSE_TICKS, CARRY_FUSE_TICKS, DX, DY, DROP_TICKS, TURN_STEPS, allies, angelAim, angelReach, perimeterAt, POOF_TICKS, wireSpot, type Decoy, type Wire } from './sim';
+import { World, FLOOR, HARD, SOFT, TNT, wallJoined, stageStarts, FLAME_TICKS, DEATH_TICKS, GHOST_TICKS, SHIELD_GRACE_TICKS, FALL_TICKS, TICK_HZ, ItemKind, Player, Bomb, FLY_TICKS_PER_TILE, THROW_TILES, FUSE_TICKS, CARRY_FUSE_TICKS, DX, DY, DROP_TICKS, TURN_STEPS, allies, angelAim, angelReach, perimeterAt, POOF_TICKS, wireSpot, type Decoy, type Wire, type Gate, type Walker, TURN_TICKS, SPLAT_TICKS } from './sim';
 
 export interface BotColor {
   /** saved with the player's choice and sent to the rules as Player.colorId */
@@ -125,7 +125,7 @@ const zombieArms = (facing: number): [number, number] => (facing === 3 || facing
  * white-blue with a glow, for a frame or two. When is worked out from the time and the player, so each
  * zombie sparks on its own rhythm.
  */
-function drawSparks(ctx: Ctx, p: Player, x: number, y: number, T: number, time: number): void {
+function drawSparks(ctx: Ctx, p: { id: number; facing: number }, x: number, y: number, T: number, time: number): void {
   const beat = Math.floor(time * 14);
   const r = scatter(beat * 7 + p.id * 131);
   if (r > 0.3) return; // sparking about a third of the time, in bursts
@@ -1803,6 +1803,8 @@ export function drawDynamic(ctx: Ctx, world: World, T: number, time: number, foc
   if (!grounded) drawGround(ctx, world, T);
   // the Factory: the belts moving, the alarm's beacons, the machines' lights, the furnaces flickering
   drawFactoryLive(ctx, world, T, time);
+  // the Zombies mode: the gates in the outer wall, cracking and breaking open
+  for (const g of world.gates) drawGate(ctx, world, g, T, time);
 
   // power-ups: a square of solid colour that pulses, with a dark icon. It is a little smaller
   // than its tile and hovers: it bobs slowly up and down over a shadow that stays on the floor.
@@ -1892,7 +1894,8 @@ export function drawDynamic(ctx: Ctx, world: World, T: number, time: number, foc
   // robots, back to front; a train along a row among them, in front of those behind its line and behind those in
   // front of it; a train down a column over them all
   // (decoys among them, drawn just like their robots, yours too)
-  const order: Player[] = [...world.players, ...world.decoys.filter((d) => d.popped < 0)].sort((a, b) => a.y - b.y);
+  // (and the Zombies mode's horde)
+  const order: (Player | Walker)[] = [...world.players, ...world.decoys.filter((d) => d.popped < 0), ...world.horde].sort((a, b) => a.y - b.y);
   const tr = world.train;
   const row = tr && world.rails[tr.line].dir === 'h' ? world.rails[tr.line].at : -1;
   let train = row < 0;
@@ -1901,8 +1904,9 @@ export function drawDynamic(ctx: Ctx, world: World, T: number, time: number, foc
       drawTrain(ctx, world, T, world.tick, time);
       train = true;
     }
-    if ('popped' in p) drawDecoy(ctx, world, p as Decoy, T, time, celebrate, crowned);
-    else drawPlayer(ctx, world, p, T, time, celebrate, crowned);
+    if ('born' in p && 'dead' in p) drawWalker(ctx, world, p as Walker, T, time);
+    else if ('popped' in p) drawDecoy(ctx, world, p as Decoy, T, time, celebrate, crowned);
+    else drawPlayer(ctx, world, p as Player, T, time, celebrate, crowned);
   }
   // decoys appearing and popping: puffs of smoke
   for (const d of world.decoys) {
@@ -2518,6 +2522,8 @@ export function warmSprites(ctx: Ctx, world: World, T: number, ms = 4, dance: Da
   for (const p of world.players) wanted.push({ c: ghostOf(colorById(p.colorId)), kind: 'ghost' });
   // zombies: their walk, arms out, in every direction
   for (const p of world.players) if (p.zombie) wanted.push({ c: zombieOf(colorById(p.colorId)), kind: 'dance', moves: ZOMBIE_MOVES });
+  // the Zombies mode's horde, from a little before it comes
+  if (world.hordeOn && world.tick > world.hordeFrom - 10 * TICK_HZ) wanted.push({ c: hordeLook(), kind: 'dance', moves: ZOMBIE_MOVES });
   // the winner's dance (in a teams match its teammates dance it with it)
   if (world.over && world.over.winner >= 0) {
     const w = world.players[world.over.winner];
@@ -2542,7 +2548,7 @@ let faceNow: Face | undefined;
 const WORRY_TICKS = 5 * TICK_HZ;
 const SHOCK_TICKS = Math.round(2.5 * TICK_HZ);
 function roundFace(world: World): Face | undefined {
-  if (world.over || world.roundTicks <= 0 || !world.shrinkOrder.length) return undefined;
+  if (world.over || world.roundTicks <= 0 || (!world.shrinkOrder.length && !world.hordeOn)) return undefined;
   const left = world.roundTicks - world.tick;
   if (left > 0 && left <= WORRY_TICKS) return 'worried';
   if (left > 0) return undefined;
@@ -2554,6 +2560,200 @@ export interface Celebration {
   player: number;
   t: number;
   dance?: DanceId;
+}
+
+// ---------------------------------------------------------------- the Zombies mode: gates and the horde
+
+/** The horde's robots: a grey-green of their own, turned (`zombieOf`), so none is taken for a player's robot. */
+const HORDE_BASE: BotColor = { id: 'horde', name: 'Zombie', bot: 'Zombie', body: '#808c76', light: '#bcc7ad', dark: '#353d2e', glow: '#a4ff63' };
+export const hordeLook = (): BotColor => zombieOf(HORDE_BASE);
+/** How long before it breaks open a gate starts to crack, and how long its bits fly once it has. */
+const GATE_CRACK = 2 * TICK_HZ;
+const GATE_BURST = 0.6 * TICK_HZ;
+
+/**
+ * A gate in the outer wall (the Zombies mode): cracks spreading over it, glowing green, for the last two
+ * seconds before it breaks open; then a jagged hole into the dark with a sickly green light inside it, its
+ * bits thrown inwards and settling as rubble on the floor inside. Players cannot go through it: the wall's
+ * tile stays solid, only the horde climbs out of it. Drawn in the gate's own frame, the inside downwards.
+ */
+function drawGate(ctx: Ctx, world: World, g: Gate, T: number, time: number): void {
+  const t = world.tick - g.openAt;
+  if (t < -GATE_CRACK) return;
+  ctx.save();
+  ctx.translate((g.cx + 0.5) * T, (g.cy + 0.5) * T);
+  ctx.rotate(g.dir === 2 ? 0 : g.dir === 1 ? Math.PI : g.dir === 4 ? -Math.PI / 2 : Math.PI / 2);
+  const seed = g.cx * 31 + g.cy * 17;
+  if (t < 0) {
+    // cracking: lines spreading from the middle of the inner edge, glowing green
+    const k = 1 + t / GATE_CRACK; // 0 to 1
+    ctx.lineCap = 'round';
+    for (const [w, col] of [
+      [T * 0.07, `rgba(150,255,100,${0.18 * k})`],
+      [T * 0.025, `rgba(10,12,8,${0.8})`],
+    ] as const) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = Math.max(1, w);
+      ctx.beginPath();
+      for (let c = 0; c < 5; c++) {
+        let x = (scatter(seed + c) - 0.5) * T * 0.3;
+        let y = T * 0.5;
+        ctx.moveTo(x, y);
+        const a0 = -Math.PI / 2 + (c - 2) * 0.55;
+        for (let i = 1; i <= 4; i++) {
+          if (i / 4 > k * 1.2) break;
+          const a = a0 + (scatter(seed + c * 7 + i) - 0.5) * 1.1;
+          x += Math.cos(a) * T * 0.16;
+          y += Math.sin(a) * T * 0.16;
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+  // the hole: a jagged arch from the inner edge, dark, lit green from deep inside
+  const pts: [number, number][] = [];
+  const n = 9;
+  for (let i = 0; i <= n; i++) {
+    const a = Math.PI + (i / n) * Math.PI; // from the left, over the top, to the right
+    const r = T * (0.36 + scatter(seed + i * 3) * 0.08);
+    pts.push([Math.cos(a) * r, T * 0.5 + Math.sin(a) * r * 1.85]);
+  }
+  ctx.beginPath();
+  ctx.moveTo(-T * 0.4, T * 0.5);
+  for (const [x, y] of pts) ctx.lineTo(x, y);
+  ctx.lineTo(T * 0.4, T * 0.5);
+  ctx.closePath();
+  const dark = ctx.createLinearGradient(0, -T * 0.25, 0, T * 0.5);
+  dark.addColorStop(0, '#020302');
+  dark.addColorStop(1, '#0d120b');
+  ctx.fillStyle = dark;
+  ctx.fill();
+  // green light from within, breathing
+  ctx.save();
+  ctx.clip();
+  const breathe = 0.75 + 0.25 * Math.sin(time * 2.4 + seed);
+  const glow = ctx.createRadialGradient(0, -T * 0.05, 0, 0, -T * 0.05, T * 0.55);
+  glow.addColorStop(0, `rgba(150,255,90,${0.38 * breathe})`);
+  glow.addColorStop(1, 'rgba(150,255,90,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(-T * 0.5, -T * 0.5, T, T);
+  ctx.restore();
+  // its broken edge: lit stone, then a dark line
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = Math.max(1, T * 0.05);
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+  ctx.lineWidth = Math.max(1, T * 0.02);
+  ctx.stroke();
+  // the rubble: stones thrown inwards as it broke, then lying on the floor inside
+  const fly = Math.min(1, t / GATE_BURST);
+  const ease = 1 - (1 - fly) * (1 - fly);
+  for (let i = 0; i < 9; i++) {
+    const r1 = scatter(seed + i * 11);
+    const r2 = scatter(seed + i * 13 + 5);
+    const size = T * (0.06 + r2 * 0.09);
+    const x = (r1 - 0.5) * T * (0.4 + ease * 0.6);
+    const y = T * 0.35 + ease * T * (0.25 + r2 * 0.4) - Math.sin(fly * Math.PI) * T * 0.25 * r1;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(r1 * 6 + fly * 3 * (r2 - 0.5));
+    ctx.fillStyle = i % 3 === 0 ? '#5d6168' : i % 3 === 1 ? '#474b52' : '#3a3d42';
+    ctx.beginPath();
+    ctx.moveTo(-size, -size * 0.6);
+    ctx.lineTo(size * 0.7, -size * 0.8);
+    ctx.lineTo(size, size * 0.4);
+    ctx.lineTo(-size * 0.3, size * 0.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(-size * 0.6, -size * 0.6, size * 0.9, size * 0.25);
+    ctx.restore();
+  }
+  // dust as it breaks
+  if (t < GATE_BURST * 2) {
+    const k = t / (GATE_BURST * 2);
+    ctx.fillStyle = `rgba(160,165,150,${0.4 * (1 - k)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, T * (0.55 + k * 0.3), T * (0.35 + k * 0.5), T * (0.2 + k * 0.25), 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** The Key's picture of a zombie of the horde (the menu during a match), `s` pixels square. */
+export function drawZombieIcon(g: Ctx, s: number): void {
+  g.fillStyle = '#0e1220';
+  g.fillRect(0, 0, s, s);
+  drawRobot(g, s * 0.5, s * 0.95, s * 0.8, hordeLook(), 2, 0, false, { arms: ZOMBIE_ARMS });
+}
+
+/**
+ * A zombie of the horde: a turned robot in the horde's own grey-green, arms out, sparking, coming out of its
+ * gate as it fades in. Blasted, it goes over and falls apart into dark bits.
+ */
+function drawWalker(ctx: Ctx, world: World, z: Walker, T: number, time: number): void {
+  const x = (z.x + 0.5) * T;
+  const y = (z.y + 0.5) * T + T * 0.46;
+  const look = hordeLook();
+  if (z.dead >= 0) {
+    const k = Math.min(1, (world.tick - z.dead) / SPLAT_TICKS);
+    const side = z.id % 2 ? 1 : -1;
+    ctx.save();
+    ctx.globalAlpha = 1 - k * k;
+    drawRobot(ctx, x, y, T, look, z.facing, 0, false, { lean: side * 1.4 * Math.min(1, k * 1.6), shrink: 1 - 0.35 * k, xEyes: true });
+    ctx.restore();
+    // its bits, flung out and dropping
+    for (let i = 0; i < 8; i++) {
+      const a = scatter(z.id * 19 + i) * Math.PI * 2;
+      const d = T * (0.25 + scatter(z.id * 23 + i) * 0.45) * k;
+      const bx = x + Math.cos(a) * d;
+      const by = y - T * 0.45 + Math.sin(a) * d * 0.6 - Math.sin(k * Math.PI) * T * 0.3 + k * k * T * 0.4;
+      const r = T * (0.03 + scatter(z.id + i * 5) * 0.04);
+      ctx.fillStyle = i % 2 ? `rgba(40,52,32,${1 - k})` : `rgba(120,200,80,${0.8 * (1 - k)})`;
+      ctx.fillRect(bx - r, by - r, r * 2, r * 2);
+    }
+    return;
+  }
+  const age = world.tick - z.born;
+  ctx.save();
+  if (age < 24) ctx.globalAlpha = Math.max(0.05, age / 24);
+  const lean = z.moving ? Math.sin(z.walk * 0.5) * 0.09 : Math.sin(time * 2 + z.id) * 0.03;
+  drawRobot(ctx, x, y, T, look, z.facing, z.walk, z.moving, { arms: zombieArms(z.facing), lean });
+  ctx.restore();
+  drawSparks(ctx, { id: 1000 + z.id, facing: z.facing }, x, y, T, time);
+}
+
+/**
+ * A robot bitten in the Zombies mode, turning where it stands over TURN_TICKS: it jerks, its eyes cross, and it
+ * flickers from its own colours to a zombie's, more and more, a green light coming up round it; then it is
+ * up, arms out. (Once the round is decided it stays turned, standing.)
+ */
+function drawTurning(ctx: Ctx, world: World, p: Player, x: number, y: number, T: number, time: number): void {
+  const col = colorById(p.colorId);
+  const k = world.over ? 1 : Math.max(0, Math.min(1, 1 - (p.respawnAt - world.tick) / TURN_TICKS));
+  const flick = k > 0.75 || (k > 0.15 && scatter(Math.floor(time * 24) + p.id * 7) < k);
+  const jerk = (1 - k) * T * 0.035 * Math.sin(time * 70 + p.id);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const R = T * (0.45 + 0.2 * k);
+  const g = ctx.createRadialGradient(x, y - T * 0.45, 0, x, y - T * 0.45, R);
+  g.addColorStop(0, `rgba(140,255,80,${0.35 * k})`);
+  g.addColorStop(1, 'rgba(140,255,80,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(x - R, y - T * 0.45 - R, R * 2, R * 2);
+  ctx.restore();
+  drawRobot(ctx, x + jerk, y, T, flick ? zombieOf(col) : col, p.facing, 0, false, {
+    lean: Math.sin(time * 9 + p.id) * 0.12 * (1 - k) + (k < 0.6 ? 0.18 * Math.sin(k * Math.PI) : 0),
+    xEyes: k < 0.7,
+    ...(k > 0.6 ? { arms: zombieArms(p.facing) } : {}),
+  });
+  if (k > 0.5) drawSparks(ctx, p, x, y, T, time);
 }
 
 // the knocked-out animation, in ticks out of DEATH_TICKS
@@ -2779,6 +2979,11 @@ function drawPlayer(ctx: Ctx, world: World, p: Player, T: number, time: number, 
     return;
   }
   const t = p.deadTicks;
+  // bitten in the Zombies mode: it turns where it stands
+  if (p.zombie && p.infected && !p.zombieDown) {
+    drawTurning(ctx, world, p, x, y, T, time);
+    return;
+  }
   // a zombie knocked down lies where it fell and gets up again; one just out of lives climbs out of the
   // floor once its knocked-out animation has played
   if (p.zombie && (p.zombieDown || t >= DEATH_TICKS)) {

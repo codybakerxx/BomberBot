@@ -97,6 +97,9 @@ import {
   MAX_SPEED_ITEMS,
   MAX_WIRES,
   wireSpot,
+  HORDE_SPEED,
+  HORDE_TOUCH,
+  wireLane,
 } from './sim';
 
 // ---------------------------------------------------------------- levels
@@ -735,7 +738,7 @@ function sightFor(world: World, me: Player, level: number): number {
  * will land on within that time is dangerous from just before it lands, for
  * good.
  */
-export function dangerMap(world: World, viewer: Player | null, notice: number, extra: ExtraBomb[] = [], sight = PLAIN_SIGHT): Danger {
+export function dangerMap(world: World, viewer: Player | null, notice: number, extra: ExtraBomb[] = [], sight = PLAIN_SIGHT, horde = true): Danger {
   const iv: (number[] | undefined)[] = new Array(world.w * world.h);
   const gone = new Map<number, number>();
   const add = (idx: number, from: number, to: number): void => {
@@ -743,6 +746,8 @@ export function dangerMap(world: World, viewer: Player | null, notice: number, e
   };
   for (const b of world.burning) gone.set(b.cy * world.w + b.cx, b.ttl);
   for (const f of world.flames) add(f.cy * world.w + f.cx, 0, f.ttl);
+  // the Zombies mode: round every zombie that bites (none of it for a zombie, which they leave be)
+  if (horde && world.hordeOn && !viewer?.zombie) hordeDanger(world, viewer, add);
   if (world.roundTicks > 0 && sight > 0) {
     // blocks that have not landed yet, in falling order, as far ahead as `sight`
     for (let k = world.shrinkNext - world.falling.length; k < world.shrinkOrder.length; k++) {
@@ -897,6 +902,67 @@ export function dangerMap(world: World, viewer: Player | null, notice: number, e
     }
   }
   return { w: world.w, iv, gone, occ };
+}
+
+/** The Zombies mode: how many steps round a zombie a CPU player keeps clear of, and for how long it counts. */
+const HORDE_REACH = 2;
+const HORDE_LEAD = 12;
+const HORDE_HOLD = 90;
+/**
+ * The Zombies mode: a zombie's touch turns a robot, so the tiles a zombie that bites (of the horde, or a robot it
+ * turned) could reach soon count as danger: the one it is on from now, and each further step over open floor from
+ * about when it could get there (HORDE_LEAD early), each for HORDE_HOLD ticks. So CPU players keep a couple of
+ * tiles clear of them and run from one coming. On Blackout only the zombies they can see.
+ */
+function hordeDanger(world: World, viewer: Player | null, add: (idx: number, from: number, to: number) => void): void {
+  const ls = world.dark ? lights(world) : null;
+  const at: number[] = [];
+  for (const z of world.horde) if (z.dead < 0) at.push(z.x, z.y);
+  for (const p of world.players) if (p !== viewer && p.alive && p.zombie && p.infected && !p.zombieDown) at.push(p.x, p.y);
+  const w = world.w;
+  const seen = new Map<number, number>();
+  for (let i = 0; i < at.length; i += 2) {
+    if (ls && !isLit(world, at[i], at[i + 1], ls)) continue;
+    seen.clear();
+    let ring = [Math.round(at[i + 1]) * w + Math.round(at[i])];
+    seen.set(ring[0], 0);
+    for (let k = 0; k <= HORDE_REACH && ring.length; k++) {
+      const from = k === 0 ? 0 : Math.max(0, Math.floor((k - HORDE_TOUCH) / HORDE_SPEED) - HORDE_LEAD);
+      const next: number[] = [];
+      for (const idx of ring) {
+        add(idx, from, from + HORDE_HOLD);
+        if (k === HORDE_REACH) continue;
+        const x = idx % w;
+        const y = (idx - x) / w;
+        for (let d = 1; d <= 4; d++) {
+          const nx = x + DX[d];
+          const ny = y + DY[d];
+          const n = ny * w + nx;
+          if (seen.has(n) || tile(world, nx, ny) !== FLOOR || groundBombAt(world, nx, ny)) continue;
+          seen.set(n, k + 1);
+          next.push(n);
+        }
+      }
+      ring = next;
+    }
+    // a trip wire it could walk into goes off: its whole lane (whoever strung it)
+    for (const o of world.wires) {
+      const k = o.armed ? seen.get(o.cy * w + o.cx) : undefined;
+      if (k === undefined) continue;
+      const t = k === 0 ? 0 : Math.max(0, Math.floor((k - WIRE_REACH) / HORDE_SPEED) - HORDE_LEAD);
+      for (const [x, y] of wireLane(world, o)) add(y * w + x, t, t + FLAME_TICKS + HORDE_LEAD * 2);
+    }
+  }
+}
+
+/** The zombies that bite near a robot (the Zombies mode): within `reach` steps across and down. */
+function bitersNear(world: World, me: Player, reach: number): { x: number; y: number }[] {
+  const out: { x: number; y: number }[] = [];
+  for (const z of world.horde) if (z.dead < 0 && Math.abs(z.x - me.x) + Math.abs(z.y - me.y) <= reach) out.push(z);
+  for (const p of world.players) if (p !== me && p.alive && p.zombie && p.infected && !p.zombieDown && Math.abs(p.x - me.x) + Math.abs(p.y - me.y) <= reach) out.push(p);
+  if (!world.dark) return out;
+  const ls = lights(world);
+  return out.filter((z) => isLit(world, z.x, z.y, ls));
 }
 
 /** Will this tile be blasted at all? */
@@ -1485,6 +1551,7 @@ function emboldened(spec: LevelSpec): LevelSpec {
 
 /** Is this player in the fight in the square: timer run out, and standing inside the square that stays open? */
 function inSquare(world: World, me: Player): boolean {
+  if (world.hordeOn) return world.tick >= world.hordeEnd; // (the Zombies mode: sudden death, anywhere)
   return world.roundTicks > 0 && world.tick >= world.roundTicks && keptOpen(world.w, world.h, tileOf(world, me));
 }
 
@@ -1545,6 +1612,8 @@ export function botInput(world: World, bot: Bot): PlayerInput {
   bot.lastY = me.y;
 
   if (me.flying > 0) return pilot(c);
+  // turned by a bite (the Zombies mode): no bombs, it only goes after the robots still standing
+  if (me.infected) return urgent(c.D, c.S, 0) ? flee(c) : bite(c);
   const soon = Math.min(spec.blockSight, BLOCK_URGENT);
   // on ice, sliding on to the next tiles: it will be on them whatever it presses (turning back only slides it on),
   // so a blast coming there is as urgent as one coming here
@@ -1669,6 +1738,13 @@ function flee(c: Ctx): PlayerInput {
       if (me.graceTicks > 0) near = sparedFor(near, me.graceTicks);
       find(near);
     }
+    // the Zombies mode: no way out clear of the zombies too: out of the blast first, past them if need be (a
+    // Normal stood in its own blast, boxed in by its bomb and the zombies it dropped it for)
+    if (!bot.path.length && world.hordeOn && hasDanger(D, c.S)) {
+      let blasts = dangerMap(world, me, spec.notice, [], c.sight, false);
+      if (me.graceTicks > 0) blasts = sparedFor(blasts, me.graceTicks);
+      if (urgent(blasts, c.S, Math.min(spec.blockSight, BLOCK_URGENT))) find(blasts);
+    }
     if (!bot.path.length) {
       // boxed in: the levels that know how try to kick or throw their way out
       const trick = wayOut(c);
@@ -1683,6 +1759,11 @@ function flee(c: Ctx): PlayerInput {
       if (!bot.path.length) find(breathing(D, BREATHE));
     }
     if (!bot.path.length) {
+      // the Zombies mode, boxed in by zombies: a bomb in their way, if it can get clear of it
+      if (world.hordeOn && !me.zombie && !me.carrying && me.activeBombs < me.bombsMax && !groundBombAt(world, Math.round(me.x), Math.round(me.y)) && bitersNear(world, me, 3).length) {
+        const act = placeBomb(c, false);
+        if (act) return act;
+      }
       const ditch = world.ice ? lastDitch(c) : null;
       if (!ditch) {
         bot.doing = 'trapped';
@@ -1936,6 +2017,45 @@ function calm(c: Ctx): PlayerInput {
   }
   bot.doing = bot.path.length ? 'travel' : 'idle';
   if (d > 0 && wireBehind(c, d as Dir)) return { dir: d as Dir, a: false, b: true };
+  return go(d);
+}
+
+/**
+ * Turned by a bite (the Zombies mode): no bombs, only its touch. It walks after the nearest robot still standing
+ * (decoys too: it cannot tell), by the quickest way clear of blasts, thinking again as often as its level thinks.
+ * With nobody to reach it stands about.
+ */
+function bite(c: Ctx): PlayerInput {
+  const { world, me, bot, spec, D } = c;
+  advance(world, me, bot.path);
+  if (--bot.thinkIn <= 0 || !bot.path.length || !pathOk(world, me, D, bot.path, 0, c.walls, false)) {
+    bot.thinkIn = Math.max(4, Math.floor(spec.think / 2)) + Math.floor(bot.rng() * 4);
+    const reach = explore(world, me, D, 0, c.walls);
+    let best = -1;
+    for (const p of inView(world, bot)) {
+      if (!p.alive || p.zombie || p.id === me.id || allies(me, p)) continue;
+      const t = tileOf(world, p);
+      if (Number.isFinite(reach.time[t]) && (best < 0 || reach.time[t] < reach.time[best])) best = t;
+    }
+    bot.path = best >= 0 && best !== c.S ? pathTo(reach, best) : [];
+    bot.goal = best >= 0 ? 'hunt' : 'none';
+    bot.goalTile = best;
+  }
+  bot.doing = bot.path.length ? 'travel' : 'idle';
+  const d = steer(world, me, bot.path);
+  if (d < 0) {
+    bot.path = [];
+    return NONE;
+  }
+  // already on its tile: straight at it
+  if (!bot.path.length && bot.goalTile === c.S) {
+    const p = inView(world, bot).find((o) => o.alive && !o.zombie && o.id !== me.id && tileOf(world, o) === c.S);
+    if (p) {
+      const dx = p.x - me.x;
+      const dy = p.y - me.y;
+      if (dx || dy) return go((Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 4 : 3) : dy > 0 ? 2 : 1) as Dir);
+    }
+  }
   return go(d);
 }
 
@@ -2216,6 +2336,12 @@ function decide(c: Ctx): PlayerInput | null {
         return reach <= spec.attackReach && fx.tiles.includes(tileOf(world, e));
       });
       if (inLine && bot.rng() < spec.attack) want = true;
+    }
+    if (!want && world.hordeOn && !me.zombie) {
+      // the Zombies mode: a zombie coming, in this bomb's blast or right beside it: a bomb in its way (a zombie
+      // cannot walk over one, and comes round into the blast)
+      const near = bitersNear(world, me, me.fire + 1);
+      if (near.some((z) => fx.tiles.includes(tileOf(world, z)) || Math.abs(z.x - me.x) + Math.abs(z.y - me.y) <= 2) && bot.rng() < Math.max(0.35, spec.attack)) want = true;
     }
     if (!want && c.bold) {
       // the fight in the square: a bomb that takes away a tile a nearby player is on or could step to is worth dropping
@@ -2510,7 +2636,7 @@ function trapsTeammate(c: Ctx): boolean {
   return world.players.some((p) => p.alive && allies(me, p) && Math.abs(Math.round(p.x) - sx) + Math.abs(Math.round(p.y) - sy) <= me.fire && boxedIn(c, p, what, S));
 }
 
-function placeBomb(c: Ctx): PlayerInput | null {
+function placeBomb(c: Ctx, horde = true): PlayerInput | null {
   const { world, me, bot, spec, walls, S } = c;
   const sx = S % world.w;
   const sy = (S - sx) / world.w;
@@ -2532,7 +2658,9 @@ function placeBomb(c: Ctx): PlayerInput | null {
   // For getting clear of its own bomb, a tile only has to outlast the blast: a block due on it
   // after that is something to deal with afterwards. (Near the end, no tile lasts much longer.)
   const sight = Math.min(c.sight, BOMB_SIGHT);
-  const D2 = dangerMap(world, null, 0, what, sight);
+  // (the Zombies mode, boxed in by zombies: `horde` false, a way out of its blast past them; the play forward on a
+  // copy of the world still has to show it is not bitten on the way)
+  const D2 = dangerMap(world, null, 0, what, sight, horde);
   const press: PlayerInput = { dir: 0, a: true, b: false };
 
   // The players it is watching. For each: how soon it could be standing on

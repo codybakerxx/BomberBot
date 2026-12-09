@@ -304,6 +304,7 @@ export class Predictor {
       case 'train':
       case 'alarm':
       case 'reverse':
+      case 'breach': // (the Zombies mode: a gate breaks open on time, whatever anyone does)
         return true;
       case 'pickup':
       case 'decoy':

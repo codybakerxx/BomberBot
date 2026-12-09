@@ -268,6 +268,40 @@ async def main():
         )
         await context.close()
 
+        # --- the Zombies mode: the gates broken open and the horde coming in, a robot turning
+        context, page = await phone(browser, 393, 740)
+        await page.evaluate("localStorage.setItem('matchSetup', JSON.stringify({...JSON.parse(localStorage.getItem('matchSetup') || '{}'), horde: true}))")
+        await page.reload()
+        await page.wait_for_timeout(400)
+        await page.tap("#titleLocal")
+        await page.wait_for_timeout(100)
+        await start_round(page)
+        await page.wait_for_timeout(200)
+        await page.evaluate(
+            """() => {
+              const w = __game.world;
+              __game.bots.length = 0;  // the CPU players stand still for the picture
+              for (let i = 0; i < w.tiles.length; i++) if (w.tiles[i] === 2 && (i * 7) % 3) { w.tiles[i] = 0; w.hidden.delete(i); }
+              [[7, 5], [5, 7], [9, 7], [7, 3]].forEach(([x, y], i) => Object.assign(w.players[i], { x, y, facing: 2 }));
+              w.tick = w.roundTicks - 30;  // half a second before 0:00
+            }"""
+        )
+        await page.wait_for_timeout(5200)
+        await page.evaluate(
+            """() => {
+              const w = __game.world, p = w.players[1];
+              w.horde.push({ id: 99, x: p.x - 1, y: p.y, tx: p.x - 1, ty: p.y, facing: 4, walk: 0, moving: false, born: w.tick - 60, dead: -1 });
+              p.x -= 0.5;
+            }"""
+        )
+        await page.wait_for_timeout(500)
+        box = await page.locator("#cv").bounding_box()
+        await page.screenshot(
+            path=str(OUT / "zombies.png"),
+            clip={"x": 0, "y": 0, "width": 393, "height": box["y"] + box["height"] + 4},
+        )
+        await context.close()
+
         # --- knocked out, then the round won: three robots caught a third of a second apart, so the
         # picture shows three moments of the knocked-out animation; then the winner and the result panel
         context, page = await phone(browser, 393, 740)

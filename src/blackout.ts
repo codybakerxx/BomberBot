@@ -235,6 +235,18 @@ export function drawDark(ctx: Ctx, world: World, T: number, time: number): void 
     ctx.fillStyle = glow;
     ctx.fillRect(x - R, y - R, R * 2, R * 2);
   }
+  // the Zombies mode: an open gate's sickly green light
+  for (const l of ls) {
+    if (!l.green) continue;
+    const x = (l.x + 0.5) * T;
+    const y = (l.y + 0.5) * T;
+    const R = l.r * T * (1 + 0.06 * Math.sin(time * 3 + l.x));
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, R);
+    glow.addColorStop(0, `rgba(140,255,90,${0.32 * dark})`);
+    glow.addColorStop(1, 'rgba(140,255,90,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - R, y - R, R * 2, R * 2);
+  }
   for (const l of ls) {
     if (l.r < 2.5) continue;
     const x = (l.x + 0.5) * T;

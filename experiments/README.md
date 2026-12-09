@@ -20,6 +20,7 @@ npx tsx experiments/cpu-matches.ts alone
 npx tsx experiments/cpu-matches.ts duel 60
 npx tsx experiments/pilot.ts
 npx tsx experiments/item-rarity.ts
+npx tsx experiments/zombie-matches.ts normal
 ```
 
 The "current" columns use the live code in `src/`, so they change whenever the controls change. The "previous" columns use a frozen copy of the older logic kept in `previous-build.ts`.
@@ -198,6 +199,18 @@ Builds 20,000 arenas with the real `createWorld` and counts what the bricks hide
 | Laptop | 1.2% | 1.3 | 100% | 25% |
 
 An arena has about 79 bricks, and about 48 hide something. This counts what is hidden, not what gets picked up: blasts destroy power-ups lying in the open, and some bricks are never broken.
+
+## `zombie-matches.ts`: how long do the CPU players last against the horde?
+
+The Zombies mode (8 December 2026) with four CPU players of one level on each map: a 30 s timer, then the horde for the usual 50 s countdown, then sudden death. It counts rounds won and drawn, how long a robot still in at 0:00 lasted, how many lasted the whole countdown, and robots out to their own blast once the horde was in.
+
+```sh
+npx tsx experiments/zombie-matches.ts beginner
+npx tsx experiments/zombie-matches.ts normal
+npx tsx experiments/zombie-matches.ts hard
+```
+
+The results (12 rounds a map) are in `docs/CPU-PLAYERS.md` › In the Zombies mode: Normal CPU players lasted about 25 s of the 50 on most maps, 15 s on Blackout, and most rounds ended with everyone turned. It measures the CPU players, not how hard the horde is for a person.
 
 ## `previous-build.ts`
 

@@ -214,6 +214,8 @@
   #timer.hurry { color: var(--accent); border-color: rgba(255, 197, 106, 0.5); }
   #timer.done { color: #ff5a6e; border-color: rgba(255, 90, 110, 0.6); }
   #timer.last { color: #ff5a6e; border-color: rgba(255, 90, 110, 0.6); animation: timer-pulse 1s steps(2, jump-none) infinite; }
+  /* the Zombies mode: the horde's countdown, in zombie green (pulsing for its last ten seconds) */
+  #timer.horde { color: #9be86f; border-color: rgba(155, 232, 111, 0.55); }
   @keyframes timer-pulse { from { background: rgba(13, 16, 25, 0.8); } to { background: rgba(120, 20, 36, 0.8); } }
   @media (prefers-reduced-motion: reduce) { #timer.last { animation: none; } }
 
@@ -823,6 +825,7 @@
   .slot .edit { position: absolute; top: 8px; right: 8px; font: 700 10px/1 var(--font-display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-dim); }
   /* the settings rows (ui.ts) */
   .opts { display: flex; flex-direction: column; gap: 6px; }
+  .map-opts { margin: 10px 0 4px; }
   .opt-group { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
   .opts > .opt { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
   /* options in groups, each under a small label with an icon (group() in ui.ts; the Match page's rules) */
@@ -1248,6 +1251,8 @@
           <div class="size-pick" id="sizePick" role="group" aria-label="Size"></div>
           <button class="go arena-start" id="arenaStart" type="button" data-pad="≡">Start</button>
         </div>
+        <!-- the map's own switches, under it while it is shown: Blackout's Lights on (the owner's ask, 8 December 2026) -->
+        <div class="opts map-opts" id="mapOpts" hidden></div>
         <!-- ready-made rules (the owner's ask, 23 November 2026): Classic, Hardcore, Random; a rule changed by hand: Custom -->
         <div class="sec-head page-head"><span>Mode</span><span id="modeNow"></span></div>
         <div class="size-pick mode-pick" id="modePick" role="group" aria-label="Mode"></div>
