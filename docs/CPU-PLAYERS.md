@@ -199,7 +199,7 @@ The bubble (12 December 2026; see [GAME-RULES.md](GAME-RULES.md), Bubble):
 - **They walk to one like a lesser power-up** (`itemWorth`: 1, or 1.2 for the levels without kit sense; a bomb or a flame is 3).
 - **In a bubble they press nothing** (`botInput`) and forget their plan; once it pops they think afresh where they land.
 - **A rival in a bubble is left out** (`inView`, and the guards that look at every rival): nothing can reach it, so they do not chase it, aim at it or try to shut it in, and they do not count it as standing in a kicked bomb's way (`standing`), since the bomb slides on under it.
-- The landing rules keep them out of pockets: a Normal on its own was dropped into a pocket of two tiles shut in by bricks and waited there until a falling block came (it cannot bomb its way out of a pocket that small without blasting itself), so the rules now land a robot only where it has 5 tiles of floor to walk to (`BUBBLE_ROOM`).
+- A bubble lands its robot on the nearest open tile, and that can be a pocket shut in by bricks. A Normal on its own was dropped into one of two tiles and waited there until a falling block came: it cannot bomb its way out of a pocket that small without blasting itself, and it does not try (bot.test.ts #17 allows for it). In the `alone` run (one robot in an arena full of bricks) this shows: caught by a block went from 1, 1 and 0 of 40 (Beginner, Normal, Hard, landing only where there were 5 tiles to walk to) to 7, 6 and 9 of 40 with the nearest tile; still none blasted itself. With rivals about, who clear bricks, the other runs moved little.
 
 ## As angels
 

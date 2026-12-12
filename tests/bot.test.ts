@@ -258,6 +258,22 @@ for (const level of ['normal', 'hard'] as BotLevel[]) {
   assert.ok(LEVELS.beginner.blockSight < LEVELS.normal.blockSight && LEVELS.normal.blockSight < LEVELS.hard.blockSight);
 }
 
+/** True when the floor that can be walked to from (x, y) is a pocket of fewer than 5 tiles, shut in by bricks and blocks. */
+function shutIn(w: World, x: number, y: number): boolean {
+  const seen = new Set<number>([y * w.w + x]);
+  const todo = [y * w.w + x];
+  while (todo.length && seen.size < 5) {
+    const k = todo.pop()!;
+    for (const d of [1, -1, w.w, -w.w]) {
+      const n = k + d;
+      if (seen.has(n) || w.tiles[n] !== FLOOR) continue;
+      seen.add(n);
+      todo.push(n);
+    }
+  }
+  return seen.size < 5;
+}
+
 // 17. alone for a whole round, in an open arena and in one full of bricks: every level is in the square
 // that stays open when the blocks stop, without having blasted itself on the way
 for (const level of BOT_LEVELS) {
@@ -267,11 +283,22 @@ for (const level of BOT_LEVELS) {
     const p = w.players[0];
     const end = ROUND_TICKS + SHRINK_TICKS + 5 * TICK_HZ;
     let cause = '';
+    let pocket = false;
     for (let t = 0; t < end && p.alive; t++) {
       step(w, [botInput(w, bot)]);
-      for (const e of w.events) if (e.type === 'death' && e.player === p.id) cause = e.cause;
+      for (const e of w.events) {
+        if (e.type === 'death' && e.player === p.id) cause = e.cause;
+        if (e.type === 'pop' && e.player === p.id) pocket = shutIn(w, p.x, p.y);
+      }
     }
     const where = density === 0 ? 'open arena' : 'bricks';
+    // (A bubble lands its robot on the nearest open tile, the owner's ask, 12 December 2026, and that can be
+    // a pocket of floor shut in by bricks too small to bomb out of without blasting itself: with this seed,
+    // Normal among the bricks is dropped into two tiles. There it waits, as it should, and a block may get it.)
+    if (pocket && !p.alive) {
+      assert.equal(cause, 'block', `${level}, ${where}: dropped in a pocket by a bubble, caught by a block, not its own bomb`);
+      continue;
+    }
     // (Beginner only steps aside from the block that is falling, and looks under a second ahead when it
     // picks where to stand clear of its own bomb, so it can back into a pocket the ring then closes: that is
     // part of being easy. With a 2-minute timer that happened in this open arena; with the 7 by 5 kept open

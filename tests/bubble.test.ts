@@ -134,7 +134,7 @@ const bubbled = (w: World): void => {
   assert.equal(Math.abs(q.x - 2) + Math.abs(q.y - 2), 1);
 }
 
-// it is not dropped into a pocket shut in by bricks, too small to bomb its way out of
+// the nearest open path tile, whatever is round it (the owner's ask, 12 December 2026): even a pocket shut in by bricks
 {
   const w = arena(1);
   const q = w.players[0];
@@ -143,9 +143,32 @@ const bubbled = (w: World): void => {
   for (const [x, y] of [[5, 2], [5, 4], [4, 3], [6, 3]]) w.tiles[y * w.w + x] = SOFT;
   Object.assign(q, { x: 5, y: 3, bubbleVx: 0, bubbleVy: 0, bubbleTicks: 1 });
   run(w, none);
-  assert.ok(!(q.x === 5 && q.y === 3), 'not into the pocket');
-  assert.equal(w.tiles[q.y * w.w + q.x], FLOOR);
-  assert.equal(Math.abs(q.x - 5) + Math.abs(q.y - 3), 2, 'just outside it');
+  assert.deepEqual([q.x, q.y], [5, 3], 'into the pocket: it is the nearest open tile');
+}
+
+// nearest in a straight line from where the bubble was, not from the tile it was over
+{
+  const w = arena(1);
+  const q = w.players[0];
+  bubbled(w);
+  // over the brick at (5, 4), a little right of it and down: every other tile a brick but three
+  for (let y = 1; y <= w.h - 2; y++) for (let x = 1; x <= w.w - 2; x++) if (w.tiles[y * w.w + x] === FLOOR) w.tiles[y * w.w + x] = SOFT;
+  w.tiles[3 * w.w + 5] = FLOOR; // 1.4 away
+  w.tiles[4 * w.w + 7] = FLOOR; // 1.75 away
+  w.tiles[4 * w.w + 3] = FLOOR; // 2.3 away
+  Object.assign(q, { x: 5.3, y: 4.4, bubbleVx: 0, bubbleVy: 0, bubbleTicks: 1 });
+  run(w, none);
+  assert.deepEqual([q.x, q.y], [5, 3], 'the open tile nearest the bubble');
+  // the same with (5, 3) taken by a bomb: the next nearest
+  const w2 = arena(1);
+  const r = w2.players[0];
+  bubbled(w2);
+  for (let y = 1; y <= w2.h - 2; y++) for (let x = 1; x <= w2.w - 2; x++) if (w2.tiles[y * w2.w + x] === FLOOR) w2.tiles[y * w2.w + x] = SOFT;
+  for (const [x, y] of [[5, 3], [7, 4], [3, 4]]) w2.tiles[y * w2.w + x] = FLOOR;
+  w2.bombs.push(bomb(70, 0, 5, 3, 9999, 1));
+  Object.assign(r, { x: 5.3, y: 4.4, bubbleVx: 0, bubbleVy: 0, bubbleTicks: 1 });
+  run(w2, none);
+  assert.deepEqual([r.x, r.y], [7, 4], 'the next nearest, not the bomb');
 }
 
 // ---------------------------------------------------------------- protected
