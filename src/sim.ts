@@ -43,11 +43,13 @@ export const TNT = 3;
  * Power-ups: one more bomb at a time, a longer blast, faster walking,
  * the boot (kick bombs), the glove (lift and throw bombs), the shield, the
  * curse, the laptop (B flies a plane that drops bombs: see `launch`), the decoy (two copies of the robot
- * that walk when it walks: `makeDecoys`) and the trip wire (B strings it across a gap between two solid blocks;
- * a robot walking into it sets off a blast the length of the lane: `tripWire`) and the bubble (the robot floats
- * over everything in a see-through bubble for 6 s, safe and with no bombs, then it pops: `startBubble`).
+ * that roam on their own like Hard CPU players and drop harmless bombs: `makeDecoys`) and the trip wire (B strings
+ * it across a gap between two solid blocks; a robot walking into it sets off a blast the length of the lane:
+ * `tripWire`), the bubble (the robot floats over everything in a see-through bubble for 6 s, safe and with no
+ * bombs, then it pops: `startBubble`), the overclock (a burst of top speed, then a slow cool-down: `clockTicks`)
+ * and the scrambler (one to avoid: the robot's directions are turned round for a few seconds: `scrambleTicks`).
  */
-export type ItemKind = 'bomb' | 'fire' | 'speed' | 'kick' | 'grab' | 'shield' | 'curse' | 'laptop' | 'decoy' | 'wire' | 'torch' | 'bubble';
+export type ItemKind = 'bomb' | 'fire' | 'speed' | 'kick' | 'grab' | 'shield' | 'curse' | 'laptop' | 'decoy' | 'wire' | 'torch' | 'bubble' | 'clock' | 'scramble';
 
 /**
  * What one player is asking for on one tick. Buttons are sent as "held or
@@ -111,6 +113,14 @@ export interface Player {
   graceTicks: number;
   /** ticks of curse left: while above 0 the robot walks at CURSE_SPEED times the starting speed */
   curseTicks: number;
+  /**
+   * The overclock (the owner's pick, 12 December 2026): ticks of it left, burst and cool-down together. While
+   * above CLOCK_COOL_TICKS the robot runs at CLOCK_SPEED (`playerSpeed`); for the last CLOCK_COOL_TICKS it is
+   * cooling down, slowed to CLOCK_COOL_SPEED of the starting speed at first and back to its own speed by the end.
+   */
+  clockTicks: number;
+  /** the scrambler (the owner's pick, 12 December 2026): ticks left in which the directions it is asked for are turned round */
+  scrambleTicks: number;
   /** ticks of flashlight left (Blackout): while above 0 it lights the arena round it, TORCH_REACH tiles */
   torchTicks: number;
   /** ticks left, after a throw, before the glove can lift or throw again (THROW_GAP_TICKS) */
@@ -201,13 +211,16 @@ export interface Player {
 }
 
 /**
- * A decoy (the decoy power-up; the owner's design, 26 November 2026): a copy of a robot, drawn just like it, that
- * walks whenever it walks: one the way it is asked to go, the other (`mirror`) the opposite way. It is the
- * robot's own copy, so `id` is its owner's. It drops no bombs, picks nothing up and sets off no trip wire; any
- * blast, a falling block or the train pops it in a puff of smoke, and it vanishes by itself at `until`.
+ * A decoy (the decoy power-up; the owner's design, 26 November 2026, reworked at his ask 12 December 2026): a copy
+ * of a robot, drawn just like it, that roams on its own, each its own way, moved like a Hard CPU player (the
+ * inputs `decoyInput` names, from bot.ts `decoyInputs`). It is the robot's own copy, so `id` is its owner's. A
+ * drops a bomb that looks real and does nothing (`World.fakeBombs`); it picks nothing up and sets off no trip
+ * wire. No blast touches it; a falling block, the train or a zombie pops it in a puff of smoke, and it vanishes by
+ * itself at `until`.
  */
 export interface Decoy extends Player {
-  mirror: boolean;
+  /** which of its owner's decoys it is (0 or 1): its inputs are `decoyInput(world, id, slot)` */
+  slot: number;
   /** the tick it appeared */
   born: number;
   /** the tick it vanishes, if nothing has popped it before */
@@ -286,6 +299,18 @@ export interface Flame {
   wire?: boolean;
 }
 
+/**
+ * A decoy's bomb (the owner's ask, 12 December 2026: bombs that look real but have no effect): drawn, lit and
+ * heard just like a bomb, its fuse burning down the same, then a blast drawn just like one (`World.fakeFlames`)
+ * that breaks nothing and hurts nobody. Nothing stops at it, nothing kicks or lifts it, and a real blast reaching
+ * it sets it off early, as it would a real one. `owner` is the decoy's robot (its colour); `slot` which decoy.
+ */
+export interface FakeBomb extends Bomb {
+  slot: number;
+  /** the tick that decoy appeared (`Decoy.born`): a decoy that took its place has bombs of its own to drop */
+  from: number;
+}
+
 /** A brick that a blast has reached. It turns to floor when ttl runs out. */
 export interface Burning {
   cx: number;
@@ -332,7 +357,7 @@ export type GameEvent =
   /** on ice, a sliding bomb bounced back off what stopped it */
   | { type: 'bounce' }
   /** a bomb went off on this tile */
-  | { type: 'explode'; cx: number; cy: number }
+  | { type: 'explode'; cx: number; cy: number; fake?: boolean } /** (fake: a decoy's bomb, which does nothing) */
   | { type: 'pickup'; player: number; kind: ItemKind }
   /** a shield took a blast for this player and is used up */
   | { type: 'shield'; player: number }
@@ -470,6 +495,8 @@ export interface World {
   /** bombs falling from planes */
   drops: Drop[];
   nextBombId: number;
+  /** the next decoy's bomb's number (their ids are below 0) */
+  nextFakeId: number;
   /** what happened on the latest tick (cleared at the start of each one) */
   events: GameEvent[];
   /**
@@ -531,6 +558,9 @@ export interface World {
   beltRun: number;
   /** the decoys out (and those just popped, for their puff of smoke) */
   decoys: Decoy[];
+  /** decoys' bombs (they look real and do nothing) and their blasts (drawn like real ones, harming nothing) */
+  fakeBombs: FakeBomb[];
+  fakeFlames: Flame[];
   /** the trip wires strung */
   wires: Wire[];
   /**
@@ -671,7 +701,7 @@ export const FUSE_TICKS = 155; // a dropped bomb goes off after 2.58 s (the owne
 export const FLAME_TICKS = 27; // a blast stays for 0.45 s (was 30: shortened a little in play-testing)
 export const CHAIN_TICKS = 5; // a bomb caught in a blast goes off this soon after
 export const BASE_SPEED = 0.04250390625; // starting walking speed, tiles per tick (2.55 tiles a second)
-export const SPEED_STEP = 0.5 / TICK_HZ; // added by each speed power-up: 0.5 tiles a second (0.008333 a tick). Nothing else changes a robot's speed.
+export const SPEED_STEP = 0.5 / TICK_HZ; // added by each speed power-up: 0.5 tiles a second (0.008333 a tick). Nothing else changes a robot's speed but the curse, the overclock and being a zombie.
 export const MAX_SPEED_ITEMS = 6; // so six of them bring it to 0.0925 tiles a tick (5.55 tiles a second)
 export const MAX_BOMBS = 8;
 
@@ -687,17 +717,19 @@ export const ITEM_SHARE = 0.6;
 /** share of the open floor that starts as bricks (the lobby's Brick density, in steps of 5%; it was 0.78 until 19 November 2026) */
 export const SOFT_DENSITY = 0.8;
 export const ITEM_WEIGHT: [ItemKind, number][] = [
-  ['bomb', 60], // 30.6% of the power-ups
+  ['bomb', 60], // 27.8% of the power-ups
   ['fire', 60],
-  ['speed', 44], // 22.4%
-  ['kick', 10], // rare (5.1%). Every arena still gets at least one: see createWorld
+  ['speed', 44], // 20.4%
+  ['kick', 10], // rare (4.6%). Every arena still gets at least one: see createWorld
   ['grab', 10], // likewise
-  ['shield', 4], // very rare (2%): in about six arenas in ten
+  ['shield', 4], // very rare (1.9%): in about six arenas in ten
   ['curse', 4], // very rare: in about six arenas in ten
   ['laptop', 4], // very rare, but every arena gets at least one (the owner's ask, 18 November 2026): see createWorld
   ['decoy', 4], // very rare, but every arena gets at least one (added 26 November 2026, the owner's design)
   ['wire', 4], // likewise
   ['bubble', 4], // rare (the owner's ask, 12 December 2026: rare by default): as rare as the shield, its fellow protection, and not made sure of
+  ['clock', 4], // the overclock (the owner's pick, 12 December 2026): as rare as the shield, not made sure of (Claude's pick)
+  ['scramble', 4], // the scrambler (likewise): one to avoid, as rare as the curse, its fellow
 ];
 /** The chance under each brick of each kind, for a mix of weights and the share of bricks that hide one. */
 export function itemMix(weights: [ItemKind, number][], share: number): [ItemKind, number][] {
@@ -711,6 +743,13 @@ export const SHIELD_TICKS = 30 * TICK_HZ; // a shield that is not used wears off
 export const SHIELD_GRACE_TICKS = 30; // after a shield takes a blast, blasts do no harm for 0.5 s: long enough for that blast to clear
 export const CURSE_TICKS = 8 * TICK_HZ; // a curse lasts 8 s
 export const CURSE_SPEED = 0.85; // while cursed a robot walks at 85% of the starting speed, whatever speed power-ups it has
+// ---- the overclock and the scrambler (the owner's picks, 12 December 2026; the numbers are Claude's, to be play-tested)
+export const CLOCK_BURST_TICKS = 4 * TICK_HZ; // 4 s of top speed...
+export const CLOCK_COOL_TICKS = 4 * TICK_HZ; // ...then 4 s cooling down
+export const CLOCK_TICKS = CLOCK_BURST_TICKS + CLOCK_COOL_TICKS;
+export const CLOCK_SPEED = BASE_SPEED + SPEED_STEP * (MAX_SPEED_ITEMS + 1); // the burst: a step past six speed power-ups (6.05 tiles a second), whatever it has
+export const CLOCK_COOL_SPEED = 0.7; // cooling down it starts at 70% of the starting speed and is back to its own speed by the end
+export const SCRAMBLE_TICKS = 6 * TICK_HZ; // the scrambler turns the directions round for 6 s
 export const ROUND_TICKS = 90 * TICK_HZ; // the timer counts down 1 minute 30 unless told otherwise; then the blocks start to fall (it was 2 minutes)
 export const SHRINK_TICKS = 50 * TICK_HZ; // once the timer reaches 0 the blocks take 50 seconds to fall (a minute at first; made 20% faster)
 export const FALL_TICKS = 32; // a falling block is in the air, over its shadow, for 0.53 s before it lands (0.75 s at first; made 20% faster to 0.63 s, then 20% faster again, 23 November 2026)
@@ -803,6 +842,9 @@ export function lights(world: World): Light[] {
   for (const p of world.players) if (p.alive && p.torchTicks > 0) out.push({ x: p.x, y: p.y, r: TORCH_REACH });
   for (const b of world.bombs) out.push({ x: b.x, y: b.y, r: BOMB_GLOW });
   for (const f of world.flames) out.push({ x: f.cx, y: f.cy, r: FLAME_GLOW });
+  // (a decoy's bombs and blasts light the dark just as real ones do: nothing gives them away)
+  for (const b of world.fakeBombs) out.push({ x: b.x, y: b.y, r: BOMB_GLOW });
+  for (const f of world.fakeFlames) out.push({ x: f.cx, y: f.cy, r: FLAME_GLOW });
   for (const it of world.items) if (it.kind === 'torch') out.push({ x: it.cx, y: it.cy, r: TORCH_ITEM_GLOW });
   for (const f of world.falling) out.push({ x: f.cx, y: f.cy, r: FALL_GLOW, red: true });
   for (const g of world.gates) if (world.tick >= g.openAt) out.push({ x: g.cx + DX[g.dir] * 0.4, y: g.cy + DY[g.dir] * 0.4, r: GATE_GLOW, green: true });
@@ -1205,6 +1247,8 @@ export function createWorld(cfg: WorldConfig): World {
     shieldTicks: 0,
     graceTicks: 0,
     curseTicks: 0,
+    clockTicks: 0,
+    scrambleTicks: 0,
     torchTicks: 0,
     throwWait: 0,
     prevA: false,
@@ -1259,6 +1303,7 @@ export function createWorld(cfg: WorldConfig): World {
     falling: [],
     drops: [],
     nextBombId: 1,
+    nextFakeId: 1,
     events: [],
     over: null,
     overCountdown: -1,
@@ -1282,6 +1327,8 @@ export function createWorld(cfg: WorldConfig): World {
     beltSeed: (cfg.seed ^ 0x27d4eb2f) >>> 0,
     beltRun: 0,
     decoys: [],
+    fakeBombs: [],
+    fakeFlames: [],
     wires: [],
     dark: !!cfg.dark,
     hordeOn: horde,
@@ -1533,6 +1580,7 @@ function runTrain(world: World): void {
     return (r.dir === 'h' ? cy : cx) === r.at && along > back - 0.5 && along < front + 0.5;
   };
   for (const b of world.bombs) if (b.state === 'ground' && hit(b.cx, b.cy)) b.fuse = Math.min(b.fuse, 1);
+  for (const b of world.fakeBombs) if (hit(b.cx, b.cy)) b.fuse = Math.min(b.fuse, 1);
   // a trip wire across its line is torn away (it does not go off: nobody walked into it)
   if (world.wires.length) world.wires = world.wires.filter((o) => !hit(o.cx, o.cy));
   // bricks on its line are smashed as it reaches them: they crumble as a burnt one does, and the power-up one
@@ -1693,6 +1741,8 @@ function fallBlocks(world: World): void {
     world.burning = world.burning.filter((b) => b.cx !== cx || b.cy !== cy);
     world.tntLit = world.tntLit.filter((b) => b.cx !== cx || b.cy !== cy); // (a barrel under it is crushed, and does not go off)
     world.wires = world.wires.filter((o) => o.cx !== cx || o.cy !== cy); // (and a trip wire, without going off)
+    world.fakeBombs = world.fakeBombs.filter((b) => b.cx !== cx || b.cy !== cy); // (a decoy's bomb, likewise)
+    world.fakeFlames = world.fakeFlames.filter((fl) => fl.cx !== cx || fl.cy !== cy);
     for (const d of world.decoys) {
       if (d.popped >= 0) continue;
       const dx = Math.round(d.x);
@@ -1760,6 +1810,8 @@ export function cloneWorld(w: World): World {
     train: w.train ? { ...w.train } : null,
     tntLit: w.tntLit.map((t) => ({ ...t })),
     decoys: w.decoys.map((d) => ({ ...d })),
+    fakeBombs: w.fakeBombs.map((b) => ({ ...b })),
+    fakeFlames: w.fakeFlames.map((f) => ({ ...f })),
     wires: w.wires.map((o) => ({ ...o })),
     gates: w.gates.map((g) => ({ ...g })),
     horde: w.horde.map((z) => ({ ...z })),
@@ -1816,8 +1868,15 @@ function approach(v: number, target: number, step: number): number {
 /** This player's walking speed in tiles per tick. */
 export function playerSpeed(p: Player): number {
   if (p.zombie) return BASE_SPEED * ZOMBIE_SPEED;
-  if (p.curseTicks > 0) return BASE_SPEED * CURSE_SPEED;
-  return BASE_SPEED + SPEED_STEP * p.speed;
+  if (p.curseTicks > 0) return BASE_SPEED * CURSE_SPEED; // (a curse wins over the overclock)
+  const own = BASE_SPEED + SPEED_STEP * p.speed;
+  if (p.clockTicks > CLOCK_COOL_TICKS) return CLOCK_SPEED;
+  if (p.clockTicks > 0) {
+    // cooling down: from CLOCK_COOL_SPEED of the starting speed back up to its own, evenly
+    const slow = BASE_SPEED * CLOCK_COOL_SPEED;
+    return own - ((own - slow) * p.clockTicks) / CLOCK_COOL_TICKS;
+  }
+  return own;
 }
 
 // ---------------------------------------------------------------- player movement
@@ -2363,6 +2422,8 @@ function applyItem(p: Player, kind: ItemKind): void {
   else if (kind === 'wire') p.wires = Math.min(MAX_WIRES, p.wires + 1);
   else if (kind === 'decoy') return; // (makeDecoys, from step: it needs the world)
   else if (kind === 'bubble') return; // (startBubble, from step: likewise)
+  else if (kind === 'clock') p.clockTicks = CLOCK_TICKS; // (a second one starts the burst again)
+  else if (kind === 'scramble') p.scrambleTicks = SCRAMBLE_TICKS; // (a second one starts the 6 s again)
   else if (kind === 'torch') p.torchTicks = TORCH_TICKS; // a second one only starts the 15 s again
   else p.speed = Math.min(MAX_SPEED_ITEMS, p.speed + 1);
 }
@@ -2512,7 +2573,7 @@ function makeDecoys(world: World, p: Player): void {
       bubblePop: -1,
       prevA: true,
       prevB: true,
-      mirror: k === 1,
+      slot: k,
       born: world.tick,
       until: world.tick + DECOY_TICKS,
       popped: -1,
@@ -2530,9 +2591,25 @@ function popDecoy(world: World, d: Decoy): void {
 }
 
 /**
- * The decoys walk: each one is asked for the way its owner is asked to go this tick (the opposite way if it is
- * the mirror), and moves by the same rules as a robot, ice and belts included. It shows the same kit as its
- * owner (shield, curse, laptop) so nothing gives it away. Its owner out of the round, or its time up, it goes.
+ * Where decoy `slot` of robot `id` finds its inputs in a tick's inputs: after every player's, two for each robot
+ * (the server works them out like a CPU player's and sends them with the players': bot.ts `decoyInputs`).
+ */
+export function decoyInput(world: World, id: number, slot: number): number {
+  return world.players.length + id * DECOY_COUNT + slot;
+}
+
+/** Decoy `d`'s bombs not yet gone off (its own: not those of decoys its robot had before). */
+export function fakesOf(world: World, d: Decoy): number {
+  let n = 0;
+  for (const b of world.fakeBombs) if (b.owner === d.id && b.slot === d.slot && b.from === d.born) n++;
+  return n;
+}
+
+/**
+ * The decoys walk (the owner's ask, 12 December 2026: each on its own, its own way, like a Hard CPU player):
+ * each by its own inputs (`decoyInput`), by the same rules as a robot, ice and belts included, and A drops one of
+ * its bombs that look real (`placeFake`). It shows the same kit as its owner (shield, curse, overclock,
+ * scrambler, laptop, its bombs and blast) so nothing gives it away. Its owner out of the round, or its time up, it goes.
  */
 function moveDecoys(world: World, inputs: (PlayerInput | undefined)[]): void {
   for (const d of world.decoys) {
@@ -2544,12 +2621,16 @@ function moveDecoys(world: World, inputs: (PlayerInput | undefined)[]): void {
     }
     d.speed = o.speed;
     d.curseTicks = o.curseTicks;
+    d.clockTicks = o.clockTicks;
+    d.scrambleTicks = o.scrambleTicks;
     d.shieldTicks = o.shieldTicks;
     d.graceTicks = o.graceTicks;
     d.safeTicks = o.safeTicks;
     d.laptop = o.laptop;
-    const want: Dir = world.over || o.flying > 0 || o.bubbleTicks > 0 ? 0 : inputs[o.id]?.dir ?? 0;
-    const asked: Dir = d.mirror ? BACK[want] : want;
+    d.bombsMax = o.bombsMax;
+    d.fire = o.fire;
+    const inp = world.over ? undefined : inputs[decoyInput(world, d.id, d.slot)];
+    const asked: Dir = inp?.dir ?? 0;
     if (asked !== d.askDir) {
       d.askDir = asked;
       d.askTicks = 0;
@@ -2559,6 +2640,90 @@ function moveDecoys(world: World, inputs: (PlayerInput | undefined)[]): void {
     else if (asked) movePlayer(world, d, asked);
     else d.moving = false;
     if (world.belts.length) beltCarry(world, d);
+    const a = !!inp?.a;
+    if (a && !d.prevA) placeFake(world, d);
+    d.prevA = a;
+    d.prevB = !!inp?.b;
+  }
+}
+
+/** A decoy's A: one of its bombs that look real, on its tile, if it has one to spare (as many as its robot may drop). */
+function placeFake(world: World, d: Decoy): void {
+  const cx = Math.round(d.x);
+  const cy = Math.round(d.y);
+  if (fakesOf(world, d) >= d.bombsMax) return;
+  if (tileAt(world, cx, cy) !== FLOOR || bombAt(world, cx, cy) || fakeAt(world, cx, cy)) return;
+  world.fakeBombs.push({
+    id: -world.nextFakeId++, // (below 0: no real bomb has one of these)
+    owner: d.id,
+    slot: d.slot,
+    from: d.born,
+    x: cx,
+    y: cy,
+    cx,
+    cy,
+    fuse: FUSE_TICKS,
+    range: d.fire,
+    age: 0,
+    state: 'ground',
+    slide: 0,
+    speed: 0,
+    heldBy: -1,
+    lifted: false,
+    fromX: 0,
+    fromY: 0,
+    flyDir: 0,
+    flyDist: 0,
+    flyT: 0,
+  });
+  world.events.push({ type: 'place' }); // (heard just like a real one)
+}
+
+/** A decoy's bomb on this tile. */
+function fakeAt(world: World, cx: number, cy: number): FakeBomb | undefined {
+  for (const b of world.fakeBombs) if (b.cx === cx && b.cy === cy) return b;
+  return undefined;
+}
+
+/**
+ * One tick of the decoys' bombs: the fuse burns down (a real or pretend blast on its tile sets it off moments
+ * later, as with a real bomb), and one that goes off makes a pretend blast, drawn just like a real one: it runs
+ * out `range` tiles each way, stopped by solid blocks, bricks and barrels as a real one would be, setting off
+ * other decoys' bombs on its way. It breaks, lights, burns and hurts nothing. Then the pretend blasts fade.
+ */
+function stepFakes(world: World): void {
+  for (const f of world.fakeFlames) f.ttl--;
+  world.fakeFlames = world.fakeFlames.filter((f) => f.ttl > 0);
+  if (!world.fakeBombs.length) return;
+  const hot = (cx: number, cy: number): boolean => flameAt(world, cx, cy) || world.fakeFlames.some((f) => f.cx === cx && f.cy === cy);
+  for (const b of world.fakeBombs) {
+    b.fuse--;
+    b.age++;
+    if (hot(b.cx, b.cy)) b.fuse = Math.min(b.fuse, CHAIN_TICKS);
+  }
+  for (let guard = 0; guard < 200; guard++) {
+    const due = world.fakeBombs.find((b) => b.fuse <= 0);
+    if (!due) break;
+    world.fakeBombs.splice(world.fakeBombs.indexOf(due), 1);
+    world.events.push({ type: 'explode', cx: due.cx, cy: due.cy, fake: true });
+    const add = (f: Flame): void => {
+      const i = world.fakeFlames.findIndex((o) => o.cx === f.cx && o.cy === f.cy);
+      if (i >= 0) {
+        if (world.fakeFlames[i].kind !== f.kind) f.kind = 'c';
+        world.fakeFlames[i] = f;
+      } else world.fakeFlames.push(f);
+    };
+    add({ cx: due.cx, cy: due.cy, ttl: FLAME_TICKS, owner: due.owner, kind: 'c', tip: 0 });
+    for (let d = 1 as Dir; d <= 4; d++) {
+      for (let i = 1; i <= due.range; i++) {
+        const cx = due.cx + DX[d] * i;
+        const cy = due.cy + DY[d] * i;
+        if (tileAt(world, cx, cy) !== FLOOR) break; // (a block, a brick or a barrel: where a real blast would stop too; it breaks nothing)
+        const other = fakeAt(world, cx, cy);
+        if (other) other.fuse = Math.min(other.fuse, CHAIN_TICKS);
+        add({ cx, cy, ttl: FLAME_TICKS, owner: due.owner, kind: d <= 2 ? 'v' : 'h', tip: i === due.range ? (d as Dir) : 0 });
+      }
+    }
   }
 }
 
@@ -3138,6 +3303,8 @@ function bringBack(world: World, p: Player, x: number, y: number): void {
     shieldTicks: 0,
     graceTicks: 0,
     curseTicks: 0,
+    clockTicks: 0,
+    scrambleTicks: 0,
     torchTicks: 0,
     throwWait: 0,
     prevA: true,
@@ -3446,6 +3613,8 @@ export function step(world: World, inputs: (PlayerInput | undefined)[]): void {
     if (p.shieldTicks > 0) p.shieldTicks--;
     if (p.graceTicks > 0) p.graceTicks--;
     if (p.curseTicks > 0) p.curseTicks--;
+    if (p.clockTicks > 0) p.clockTicks--;
+    if (p.scrambleTicks > 0) p.scrambleTicks--;
     if (p.torchTicks > 0) p.torchTicks--;
     if (p.throwWait > 0) p.throwWait--;
     const inp = inputs[p.id];
@@ -3463,7 +3632,8 @@ export function step(world: World, inputs: (PlayerInput | undefined)[]): void {
       if (world.belts.length) beltCarry(world, p, true);
       continue;
     }
-    walkRobot(world, p, inp ? inp.dir : 0);
+    // (scrambled: the way it is asked to go is turned round, up for down and left for right)
+    walkRobot(world, p, inp ? (p.scrambleTicks > 0 ? BACK[inp.dir] : inp.dir) : 0);
     const a = !!inp?.a;
     if (a && !p.prevA) placeBomb(world, p);
     p.prevA = a;
@@ -3499,6 +3669,8 @@ export function step(world: World, inputs: (PlayerInput | undefined)[]): void {
   }
   // bombs falling from planes: those that land now go off (a bomb they reach goes off moments later)
   moveDrops(world);
+  // the decoys' bombs, which look real and do nothing
+  if (world.fakeBombs.length || world.fakeFlames.length) stepFakes(world);
 
   // flames and burning blocks
   for (const f of world.flames) f.ttl--;
@@ -3558,13 +3730,11 @@ export function step(world: World, inputs: (PlayerInput | undefined)[]): void {
       if (kind === 'bubble') startBubble(world, p);
     }
   }
-  // any blast pops a decoy (whoever's it is), and so does a block that has landed on it
+  // a block that has landed on a decoy pops it (no blast touches one: the owner's ask, 12 December 2026)
   if (world.decoys.length) {
     for (const d of world.decoys) {
       if (d.popped >= 0) continue;
-      const cx = Math.round(d.x);
-      const cy = Math.round(d.y);
-      if (flameAt(world, cx, cy) || tileAt(world, cx, cy) === HARD) popDecoy(world, d);
+      if (tileAt(world, Math.round(d.x), Math.round(d.y)) === HARD) popDecoy(world, d);
     }
     world.decoys = world.decoys.filter((d) => d.popped < 0 || world.tick - d.popped < POOF_TICKS);
   }

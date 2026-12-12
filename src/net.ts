@@ -22,7 +22,7 @@ import type { BotLevel } from './bot';
  * The version of these messages. A page says it in `hello`; the server turns away a page with another (one
  * left open from before an update), telling it to reload. Raise it whenever a message changes its meaning.
  */
-export const PROTOCOL = 26; // 3: the laptop's plane (steering in the inputs, planes and falling bombs in the world); 4: the plane slower, turning less, flying longer; 5: Power-ups (itemShare in the setup), and a custom mix is only which kinds; 6: Brick density (brickShare) and a switch for each kind (itemOn); 7: the area the falling blocks leave is a clean rectangle on every size (9 by 7 on Standard); 8: the plane with one bomb, 6 s, off towards the middle, turning tighter, and the blocks falling faster; 9: the input mask keeps the plane's steering (it was wiped), and the Mode bubbles (randomRules, rolledKey in the setup); 10: the kinds every arena is sure to have (`sure` in the round's config: not one set to Rare or Very rare); 11: Item drop (itemDrop in the setup and the round's config), quick chat (`chat`), the plane faster and turning tighter; 12: the Wild West's railway and TNT (`rails`, `tnt` in the round's config; the train and lit TNT in the world); 13: bricks on the railway (a train smashes them), trains every 8 to 12 s; 14: the Frozen Lake map (`ice` in the round's config: robots and bombs slide, bombs bounce); 15: the ice more slippery (ICE_GRIP), bombs sliding further; 16: the Factory map (`belts` in the round's config: conveyor belts carry robots and bombs, and turn round now and then); 17: the decoy and trip wire power-ups (decoys and wires in the world, trip wires held, two more kinds in the setup's mix); 18: a bomb's fuse 2.58 s (155 ticks); 19: the Blackout map (`dark` in the round's config) and the flashlight power-up (`torchTicks`); 20: Blackout's flash every 5 s for 0.7 s; 21: every 3 s for 0.8 s; 22: a 0.25 s pause after a throw before the glove lifts or throws again (`throwWait`); 23: that pause 0.15 s; 24: overtime (the rectangle in the middle closes ring by ring, 30 s apart: shrinkMain, shrinkRings); 25: the Zombies mode (`horde` in the round's config: gates, the horde and turned robots in the world) and Blackout's Lights on (no `dark`); 26: the bubble power-up (another kind in the setup's mix; `bubbleTicks` and the bubble's drift in the world)
+export const PROTOCOL = 27; // 3: the laptop's plane (steering in the inputs, planes and falling bombs in the world); 4: the plane slower, turning less, flying longer; 5: Power-ups (itemShare in the setup), and a custom mix is only which kinds; 6: Brick density (brickShare) and a switch for each kind (itemOn); 7: the area the falling blocks leave is a clean rectangle on every size (9 by 7 on Standard); 8: the plane with one bomb, 6 s, off towards the middle, turning tighter, and the blocks falling faster; 9: the input mask keeps the plane's steering (it was wiped), and the Mode bubbles (randomRules, rolledKey in the setup); 10: the kinds every arena is sure to have (`sure` in the round's config: not one set to Rare or Very rare); 11: Item drop (itemDrop in the setup and the round's config), quick chat (`chat`), the plane faster and turning tighter; 12: the Wild West's railway and TNT (`rails`, `tnt` in the round's config; the train and lit TNT in the world); 13: bricks on the railway (a train smashes them), trains every 8 to 12 s; 14: the Frozen Lake map (`ice` in the round's config: robots and bombs slide, bombs bounce); 15: the ice more slippery (ICE_GRIP), bombs sliding further; 16: the Factory map (`belts` in the round's config: conveyor belts carry robots and bombs, and turn round now and then); 17: the decoy and trip wire power-ups (decoys and wires in the world, trip wires held, two more kinds in the setup's mix); 18: a bomb's fuse 2.58 s (155 ticks); 19: the Blackout map (`dark` in the round's config) and the flashlight power-up (`torchTicks`); 20: Blackout's flash every 5 s for 0.7 s; 21: every 3 s for 0.8 s; 22: a 0.25 s pause after a throw before the glove lifts or throws again (`throwWait`); 23: that pause 0.15 s; 24: overtime (the rectangle in the middle closes ring by ring, 30 s apart: shrinkMain, shrinkRings); 25: the Zombies mode (`horde` in the round's config: gates, the horde and turned robots in the world) and Blackout's Lights on (no `dark`); 26: the bubble power-up (another kind in the setup's mix; `bubbleTicks` and the bubble's drift in the world); 27: the overclock and scrambler power-ups (`clockTicks`, `scrambleTicks`), and decoys that each roam on their own (a hard CPU's inputs after the players' in each tick) and drop fake bombs (`fakeBombs`, `fakeFlames` in the world)
 
 /** Room codes: four letters, without the ones easily mixed up (I, O) or that spell words easily (vowels). */
 export const CODE_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ';
@@ -185,6 +185,7 @@ export function worldHash(w: World): number {
     num(p.angel ? p.angelS : -1);
     num(p.zombie ? (p.zombieDown ? 2 : 1) + (p.infected ? 4 : 0) : 0);
     num(p.shieldTicks + p.curseTicks * 4096);
+    num(p.clockTicks + p.scrambleTicks * 4096);
     if (w.dark) num(p.torchTicks);
     num(p.laptop ? 1 : 0);
     num(p.flying);
@@ -207,9 +208,17 @@ export function worldHash(w: World): number {
   for (const d of w.decoys) {
     num(d.x);
     num(d.y);
-    num(d.id * 2 + (d.mirror ? 1 : 0));
+    num(d.id * 8 + d.slot);
     num(d.popped);
   }
+  // fake bombs and fake blasts from decoys (where, whose, how long left)
+  num(w.fakeBombs.length);
+  for (const b of w.fakeBombs) {
+    num(b.cx * 4096 + b.cy);
+    num(b.fuse);
+    num(b.owner * 8 + b.slot);
+  }
+  num(w.fakeFlames.length);
   num(w.wires.length);
   for (const o of w.wires) num(((o.cy * w.w + o.cx) * 16 + o.owner) * 2 + (o.armed ? 1 : 0));
   num(w.drops.length);

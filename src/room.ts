@@ -13,8 +13,8 @@
  * - A dropped connection keeps its place (its robot stands still meanwhile) and comes back where it was. A host
  *   who drops for a while hands the room on.
  */
-import { MAX_PLAYERS, TICK_HZ, step, winnersOf, type World, type WorldConfig } from './sim';
-import { BOT_LEVELS, botInput, createBot, type Bot, type BotLevel } from './bot';
+import { MAX_PLAYERS, TICK_HZ, step, winnersOf, type PlayerInput, type World, type WorldConfig } from './sim';
+import { BOT_LEVELS, botInput, createBot, createDecoyBrains, decoyInputs, type Bot, type BotLevel, type DecoyBrains } from './bot';
 import { MAX_CPUS, copyRules, problem, readSetup, rollCpus, rollRules, swapTeams, worldConfig, type CpuSlot, type MatchSetup } from './setup';
 import { readDance, type DanceId } from './dances';
 import {
@@ -108,6 +108,8 @@ export class Room {
   world: World | null = null;
   cfg: WorldConfig | null = null;
   private bots: Bot[] = [];
+  /** the decoys' Hard CPU brains: the server plays every decoy, as it plays the CPU players (bot.ts `decoyInputs`) */
+  private decoyBrains: DecoyBrains = createDecoyBrains(0);
   /** the time tick 1 is due */
   private startAt = 0;
   /** the tick the round was decided on, or -1 */
@@ -480,6 +482,7 @@ export class Room {
     this.cfg = cfg;
     this.world = roundWorld(cfg);
     this.bots = setup.cpus.map((c, i) => createBot(people.length + i, c.level, seed));
+    this.decoyBrains = createDecoyBrains(seed);
     this.startAt = now + LEAD_MS;
     this.overTick = -1;
     this.counted = false;
@@ -518,6 +521,14 @@ export class Room {
         const v = takeInput(m.q, w.tick + 1);
         return w.over ? 0 : v; // once the round is decided nobody is asked for anything
       });
+      if (w.decoys.length && !w.over) {
+        // the decoys' presses, after the players' (each decoy roams on its own): sent with them, so every page
+        // steps its decoys the same; trailing nothings left off
+        const extra: (PlayerInput | undefined)[] = [];
+        decoyInputs(w, this.decoyBrains, extra);
+        for (let i = codes.length; i < extra.length; i++) codes[i] = packInput(extra[i]);
+        while (codes.length > this.seats.length && !codes[codes.length - 1]) codes.pop();
+      }
       step(w, codes.map(unpackInput));
       ticks.push(tickText(codes));
       if (w.tick % CHECK_EVERY === 0) sum = [w.tick, worldHash(w)];

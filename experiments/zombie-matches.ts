@@ -9,8 +9,8 @@
  * A measurement of the CPU players, not of how hard the horde is for a person: a person outruns a zombie
  * (it walks at half a robot's speed) far better than a CPU player does.
  */
-import { createWorld, step, TICK_HZ } from '../src/sim';
-import { createBot, botInput, type BotLevel } from '../src/bot';
+import { createWorld, step, TICK_HZ, type PlayerInput } from '../src/sim';
+import { createBot, botInput, createDecoyBrains, decoyInputs, type BotLevel } from '../src/bot';
 
 const level = (process.argv[2] ?? 'normal') as BotLevel;
 const ROUNDS = Number(process.argv[3] ?? 12);
@@ -26,9 +26,12 @@ for (const [name, extra] of Object.entries(MAPS)) {
   for (let seed = 1; seed <= ROUNDS; seed++) {
     const w = createWorld({ seed, roundTicks: 30 * TICK_HZ, shrinkTicks: 50 * TICK_HZ, horde: true, players: Array.from({ length: 4 }, (_, i) => ({ colorId: `c${i}` })), ...extra });
     const bots = w.players.map((p) => createBot(p.id, level, seed * 10 + p.id));
+    const brains = createDecoyBrains(seed);
     const out = new Map<number, number>();
     for (let t = 0; t < 300 * TICK_HZ && !w.over; t++) {
-      step(w, bots.map((b) => botInput(w, b)));
+      const ins: (PlayerInput | undefined)[] = bots.map((b) => botInput(w, b));
+      decoyInputs(w, brains, ins);
+      step(w, ins);
       for (const e of w.events) {
         if (e.type !== 'death' || !e.out) continue;
         if (!out.has(e.player)) out.set(e.player, w.tick);

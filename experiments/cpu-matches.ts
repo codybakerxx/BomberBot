@@ -26,7 +26,7 @@
  * how they feel to play against.
  */
 import { createWorld, step, World, PlayerInput, TICK_HZ, FLOOR, SOFT, ROUND_TICKS, SHRINK_TICKS, DROP_TICKS, DROP_FIRE, FLAME_TICKS, SHIELD_GRACE_TICKS, dropLanding, tileAt, DX, DY } from '../src/sim';
-import { createBot, botInput, Bot, BotLevel, BOT_LEVELS, LEVELS } from '../src/bot';
+import { createBot, botInput, createDecoyBrains, decoyInputs, Bot, BotLevel, BOT_LEVELS, LEVELS } from '../src/bot';
 const wrap = (v: number, n: number): number => ((v % n) + n) % n;
 /** WEST=1: the Wild West's railway and TNT in every arena */
 const WEST = process.env.WEST === '1';
@@ -83,6 +83,7 @@ const RECENT = 60;
 export function playMatch(seed: number, levels: (BotLevel | null)[], maxTicks: number, stopWhenDecided = true, timer = true): Outcome {
   const world: World = createWorld({ seed, players: levels.map((_, i) => ({ colorId: String(i) })), roundTicks: timer ? undefined : 0, rails: WEST, tnt: WEST, ice: ICE, belts: BELTS, dark: DARK });
   const bots: (Bot | null)[] = levels.map((lv, i) => (lv ? createBot(i, lv, seed * 31 + 7) : null));
+  const decoyBrains = createDecoyBrains(seed); // each decoy roams on its own, as in a real match (bot.ts `decoyInputs`)
   const fate: Outcome['fate'] = levels.map(() => 'alive');
   const when = levels.map(() => -1);
   const by = levels.map(() => -1);
@@ -120,6 +121,10 @@ export function playMatch(seed: number, levels: (BotLevel | null)[], maxTicks: n
   let t = 0;
   for (; t < maxTicks; t++) {
     for (let i = 0; i < bots.length; i++) inputs[i] = bots[i] ? botInput(world, bots[i]!) : undefined;
+    inputs.length = bots.length;
+    decoyInputs(world, decoyBrains, inputs);
+    // a decoy's fake bombs, and the tick each was dropped: a rival decoy's fake can shut a bot in, as it takes them for real
+    for (const f of world.fakeBombs) if (!restingAt.has(f.id)) restingAt.set(f.id, { tile: f.cy * world.w + f.cx, since: t });
     const before = world.bombs.map((b) => ({ id: b.id, owner: b.owner, cx: b.cx, cy: b.cy, range: b.range, ground: b.state === 'ground', fuse: b.fuse }));
     // bombs in the air after a throw, and where they are coming down (a bounce carries one on a tile later)
     // (where it comes down: its distance, or bouncing on a tile at a time while that tile is a block or has a bomb,
@@ -280,7 +285,9 @@ export function playMatch(seed: number, levels: (BotLevel | null)[], maxTicks: n
       // (bombs gone off a moment ago still burn: its own, which can still catch it, and rivals', which can still shut it in)
       const still = burning.filter((b) => b.tick < t && !before.some((o) => o.id === b.id));
       const burnt = recent.filter((b) => b.tick < t && b.owner !== e.player && !before.some((o) => o.id === b.id) && !still.includes(b));
-      const boxed = shutIn(world, [...before, ...still, ...burnt], e.player, px, py, (id) => droppedOn.get(id) ?? 0, (id) => restingAt.get(id)?.since ?? 0, (i) => landedOn.get(i) ?? -1, [...threats, ...landing], tnt, train);
+      // (a rival decoy's fake bombs lying there: the bot takes them for real, so one can shut it in, 12 December 2026)
+      const fakes: Seen[] = world.fakeBombs.filter((f) => f.owner !== e.player).map((f) => ({ id: f.id, owner: f.owner, cx: f.cx, cy: f.cy, range: f.range, ground: true, fuse: f.fuse }));
+      const boxed = shutIn(world, [...before, ...still, ...burnt, ...fakes], e.player, px, py, (id) => droppedOn.get(id) ?? 0, (id) => restingAt.get(id)?.since ?? 0, (i) => landedOn.get(i) ?? -1, [...threats, ...landing], tnt, train);
       const moved = before.some((b) => b.owner === e.player && droppedAt.has(b.id) && (droppedAt.get(b.id) !== b.cy * world.w + b.cx || (rivalMoved.has(b.id) && inBlast(world, b, px, py))));
       // Set off early: the bomb that caught it went off before its fuse ran out, because a rival's bomb reached
       // it, and that rival's bomb was dropped, kicked or thrown after this one was dropped. (A rival's bomb that

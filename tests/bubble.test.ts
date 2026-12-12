@@ -48,7 +48,7 @@ const bubbled = (w: World): void => {
 // ---------------------------------------------------------------- how rare it is
 
 {
-  assert.equal(ITEM_WEIGHT[ITEM_WEIGHT.length - 1][0], 'bubble', 'the newest kind, last in the mix');
+  assert.deepEqual(ITEM_WEIGHT.slice(-3).map(([k]) => k), ['bubble', 'clock', 'scramble'], 'among the newest kinds, at the end of the mix (the overclock and the scrambler came after it)');
   const chance = Object.fromEntries(ITEM_CHANCE) as Record<string, number>;
   assert.equal(chance.bubble, chance.shield, 'as rare as the shield');
   assert.ok(chance.bubble < chance.kick / 2, 'rarer than the boot and the glove');

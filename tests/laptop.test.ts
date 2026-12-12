@@ -487,7 +487,7 @@ for (const level of ['hard', 'normal', 'beginner'] as const) {
 {
   let flights = 0;
   let drops = 0;
-  const before = itemMix(ITEM_WEIGHT.filter(([k]) => k !== 'decoy' && k !== 'wire'), ITEM_SHARE);
+  const before = itemMix(ITEM_WEIGHT.filter(([k]) => k !== 'decoy' && k !== 'wire' && k !== 'clock' && k !== 'scramble'), ITEM_SHARE); // (the overclock and the scrambler, 12 December 2026, left out too: the same arenas as before them)
   for (let seed = 1; seed <= 6; seed++) {
     const w = createWorld({ seed, players: [0, 1, 2, 3].map((i) => ({ colorId: String(i) })), softDensity: 0.5, itemChance: before, sure: ['kick', 'grab', 'laptop'] });
     const bots = w.players.map((p, i) => createBot(i, (['hard', 'normal', 'beginner', 'hard'] as const)[i], seed * 10 + i));

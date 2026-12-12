@@ -15,7 +15,7 @@ export { warmRobots } from './robot';
 import { drawBarrel, drawCrossing, drawLitTnt, drawRails, drawTrain, railWalls } from './railway';
 import { drawFactory, drawFactoryLive, drawMachine, drawBox, drawPlate, boxOnBelt } from './factory';
 import { drawCheck, drawStud, drawMarble, drawDark } from './blackout';
-import { World, FLOOR, HARD, SOFT, TNT, wallJoined, stageStarts, FLAME_TICKS, DEATH_TICKS, GHOST_TICKS, SHIELD_GRACE_TICKS, FALL_TICKS, TICK_HZ, ItemKind, Player, Bomb, FLY_TICKS_PER_TILE, THROW_TILES, FUSE_TICKS, CARRY_FUSE_TICKS, DX, DY, DROP_TICKS, TURN_STEPS, allies, angelAim, angelReach, perimeterAt, POOF_TICKS, wireSpot, type Decoy, type Wire, type Gate, type Walker, TURN_TICKS, SPLAT_TICKS } from './sim';
+import { World, FLOOR, HARD, SOFT, TNT, wallJoined, stageStarts, FLAME_TICKS, DEATH_TICKS, GHOST_TICKS, SHIELD_GRACE_TICKS, FALL_TICKS, TICK_HZ, ItemKind, Player, Bomb, FLY_TICKS_PER_TILE, THROW_TILES, FUSE_TICKS, CARRY_FUSE_TICKS, DX, DY, DROP_TICKS, TURN_STEPS, allies, angelAim, angelReach, perimeterAt, POOF_TICKS, wireSpot, type Decoy, type Wire, type Gate, type Walker, TURN_TICKS, SPLAT_TICKS, CLOCK_COOL_TICKS } from './sim';
 
 export interface BotColor {
   /** saved with the player's choice and sent to the rules as Player.colorId */
@@ -841,6 +841,8 @@ export const ITEM_COLOR: Record<ItemKind, string> = {
   decoy: '#ff9ad5',
   wire: '#d6ad6e',
   bubble: '#6ff2d6',
+  clock: '#c4f53a',
+  scramble: '#f060ff',
 };
 /** A power-up lying on the floor is this share of a tile across (it was 0.92; made 10% smaller). */
 const ITEM_SIZE = 0.83;
@@ -1034,6 +1036,41 @@ export function drawItemIcon(ctx: Ctx, kind: ItemKind, cx: number, cy: number, r
     ctx.beginPath();
     ctx.arc(r * 0.78, -r * 0.08, r * 0.1, 0, Math.PI * 2);
     ctx.stroke();
+  } else if (kind === 'clock') {
+    // a computer chip with three pins on each side and a lightning bolt cut into it (run faster than it should)
+    rr(ctx, -r * 0.52, -r * 0.52, r * 1.04, r * 1.04, r * 0.12);
+    ctx.fill();
+    ctx.lineWidth = r * 0.14;
+    ctx.lineCap = 'butt';
+    for (const o of [-0.3, 0, 0.3]) {
+      line(ctx, -r * 0.86, r * o, -r * 0.52, r * o);
+      line(ctx, r * 0.52, r * o, r * 0.86, r * o);
+      line(ctx, r * o, -r * 0.86, r * o, -r * 0.52);
+      line(ctx, r * o, r * 0.52, r * o, r * 0.86);
+    }
+    ctx.fillStyle = hole;
+    ctx.beginPath();
+    ctx.moveTo(r * 0.1, -r * 0.4);
+    ctx.lineTo(-r * 0.24, r * 0.06);
+    ctx.lineTo(-r * 0.02, r * 0.06);
+    ctx.lineTo(-r * 0.12, r * 0.4);
+    ctx.lineTo(r * 0.24, -r * 0.08);
+    ctx.lineTo(r * 0.02, -r * 0.08);
+    ctx.closePath();
+    ctx.fill();
+  } else if (kind === 'scramble') {
+    // two arrows crossing over each other, as on a shuffle button (your directions get mixed up)
+    ctx.lineWidth = r * 0.2;
+    line(ctx, -r * 0.78, -r * 0.48, r * 0.42, r * 0.48);
+    line(ctx, -r * 0.78, r * 0.48, r * 0.42, -r * 0.48);
+    for (const sy of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(r * 0.86, sy * r * 0.48);
+      ctx.lineTo(r * 0.34, sy * r * 0.48 - r * 0.32);
+      ctx.lineTo(r * 0.34, sy * r * 0.48 + r * 0.32);
+      ctx.closePath();
+      ctx.fill();
+    }
   } else if (kind === 'torch') {
     // a flashlight, lens up and to the right, with three rays of light
     ctx.rotate(-Math.PI / 4);
@@ -1638,7 +1675,8 @@ function tintGlow(col: string): HTMLCanvasElement {
 
 /** The blasts, drawn as fire (see where drawDynamic calls it, and `fireSprites`). */
 function drawFire(ctx: Ctx, world: World, T: number, time: number, west: boolean): void {
-  if (!world.flames.length) return;
+  const flames = world.fakeFlames.length ? [...world.flames, ...world.fakeFlames] : world.flames; // (a decoy's fake blasts look just like real ones)
+  if (!flames.length) return;
   ctx.save();
   const stamp = (img: HTMLCanvasElement, x: number, y: number, w: number, h: number, turn: number): void => {
     if (w < 0.5 || h < 0.5) return;
@@ -1651,7 +1689,7 @@ function drawFire(ctx: Ctx, world: World, T: number, time: number, west: boolean
   };
   const baseTf = ctx.getTransform();
   // each tile: where along its line the fire sits, how far through its life it is
-  const tiles = world.flames.map((f) => {
+  const tiles = flames.map((f) => {
     const t = f.ttl / FLAME_TICKS; // 1 when it bursts, 0 as it dies
     const life = 1 - t;
     const k = Math.sqrt(t > 0.85 ? (1 - t) / 0.15 : t / 0.85); // bursts fast, then dies down
@@ -1886,8 +1924,8 @@ export function drawDynamic(ctx: Ctx, world: World, T: number, time: number, foc
     ctx.restore();
   }
 
-  // bombs on the floor
-  for (const b of world.bombs) {
+  // bombs on the floor (a decoy's fake bombs among them, drawn just like real ones)
+  for (const b of world.fakeBombs.length ? [...world.bombs, ...world.fakeBombs] : world.bombs) {
     if (b.state === 'ground') drawBomb(ctx, world, b, (b.x + 0.5) * T, (b.y + 0.5 + BOMB_DROP) * T, T, true);
   }
 
@@ -2593,8 +2631,9 @@ function paintBomb(ctx: Ctx, cx: number, cy: number, T: number, band: string, sh
 /**
  * What a robot is under, drawn over it so everyone can see: a ring while it
  * has a shield (blinking for the last 5 seconds), a ring flying outward when
- * the shield takes a blast, and a small skull over its head while cursed
- * (blinking for the last 2 seconds).
+ * the shield takes a blast, sparks or steam while overclocked, and a small
+ * skull over its head while cursed, crossed arrows while scrambled (each
+ * blinking for the last 2 seconds).
  */
 function drawStatus(ctx: Ctx, p: Player, cx: number, cy: number, T: number): void {
   const shield = ITEM_COLOR.shield;
@@ -2629,18 +2668,59 @@ function drawStatus(ctx: Ctx, p: Player, cx: number, cy: number, T: number): voi
     ctx.stroke();
     ctx.restore();
   }
-  if (p.curseTicks > 0 && (p.curseTicks > 2 * TICK_HZ || p.curseTicks % 16 < 10)) {
-    const bob = Math.sin(p.curseTicks * 0.15) * T * 0.04;
-    const r = T * 0.2;
+  // the overclock: while at top speed, crackling sparks of its colour round the robot's feet; while it cools
+  // down, puffs of steam rising off its helmet, fewer and fainter as it gets back to its own speed
+  if (p.clockTicks > CLOCK_COOL_TICKS) {
+    ctx.save();
+    ctx.strokeStyle = ITEM_COLOR.clock;
+    ctx.shadowColor = ITEM_COLOR.clock;
+    ctx.shadowBlur = T * 0.25;
+    ctx.lineWidth = Math.max(1, T * 0.04);
+    for (let k = 0; k < 3; k++) {
+      const a = (p.clockTicks * 0.9 + k * 2.1) % (Math.PI * 2);
+      const sx = cx + Math.cos(a) * T * 0.34;
+      const sy = feet - T * 0.08 + Math.sin(a) * T * 0.1;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - T * 0.12);
+      ctx.lineTo(sx + T * 0.05, sy - T * 0.05);
+      ctx.lineTo(sx - T * 0.03, sy - T * 0.02);
+      ctx.lineTo(sx + T * 0.02, sy + T * 0.06);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (p.clockTicks > 0) {
+    const heat = p.clockTicks / CLOCK_COOL_TICKS; // 1 as it starts to cool, 0 when it is back to its own speed
+    const top = feet + ROBOT.top * T;
+    ctx.save();
+    for (let k = 0; k < 3; k++) {
+      const t = ((p.clockTicks * 0.025 + k / 3) % 1 + 1) % 1; // how far up this puff has risen
+      ctx.globalAlpha = heat * 0.45 * (1 - t);
+      ctx.fillStyle = '#e8eef5';
+      ctx.beginPath();
+      ctx.arc(cx + (k - 1) * T * 0.14 + Math.sin(t * 6 + k) * T * 0.04, top - t * T * 0.45, T * (0.07 + t * 0.08), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  // over the helmet: a small skull while cursed (blinking for the last 2 seconds), and the scrambler's crossed
+  // arrows while its directions are turned round (blinking for the last 2 seconds); side by side if both
+  const marks: ItemKind[] = [];
+  if (p.curseTicks > 0 && (p.curseTicks > 2 * TICK_HZ || p.curseTicks % 16 < 10)) marks.push('curse');
+  if (p.scrambleTicks > 0 && (p.scrambleTicks > 2 * TICK_HZ || p.scrambleTicks % 16 < 10)) marks.push('scramble');
+  const r = T * 0.2;
+  marks.forEach((kind, k) => {
+    const t = kind === 'curse' ? p.curseTicks : p.scrambleTicks;
+    const bob = Math.sin(t * 0.15) * T * 0.04;
+    const ix = cx + (k - (marks.length - 1) / 2) * r * 2.7;
     const iy = feet + (ROBOT.top - 0.17) * T + bob; // just over the top of the helmet
     ctx.save();
     ctx.fillStyle = 'rgba(11,14,24,0.75)';
     ctx.beginPath();
-    ctx.arc(cx, iy, r * 1.25, 0, Math.PI * 2);
+    ctx.arc(ix, iy, r * 1.25, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-    drawItemIcon(ctx, 'curse', cx, iy, r);
-  }
+    drawItemIcon(ctx, kind, ix, iy, r);
+  });
 }
 
 /**
@@ -3085,7 +3165,7 @@ function drawPlayer(ctx: Ctx, world: World, p: Player, T: number, time: number, 
     if (p.team >= 0 && !p.zombie) drawTeamRing(ctx, p, x, y, T);
     const won = world.players[celebrate?.player ?? -1];
     // (a robot drawn raised in its bubble, or dropping from it, is a copy of it: the same id; a decoy is not it)
-    if (celebrate && won && (won === p || (won.id === p.id && !('mirror' in p)) || allies(won, p))) {
+    if (celebrate && won && (won === p || (won.id === p.id && !('popped' in p)) || allies(won, p))) {
       // the winner: their victory dance (in a teams match, everyone on the winning side still standing)
       const f = danceFrame(celebrate.dance ?? 'party', celebrate.t);
       drawRobot(ctx, x + f.dx * T, y, T, col, f.facing, f.walk, f.moving, { ...f.pose, crown: crowned(p.id) });

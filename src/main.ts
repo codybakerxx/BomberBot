@@ -11,7 +11,7 @@
  * It holds no game rules. Those are all in sim.ts.
  */
 import { createWorld, step, ticksLeft, wireSpot, inRound, stageStarts, World, PlayerInput, type Player, Dir, TICK_HZ, DEATH_TICKS, type GameEvent } from './sim';
-import { Bot, BotLevel, BOT_LEVELS, LEVELS, createBot, botInput } from './bot';
+import { Bot, BotLevel, BOT_LEVELS, LEVELS, createBot, botInput, createDecoyBrains, decoyInputs } from './bot';
 import { COLORS, NOBODY, botName, colorById, drawAngels, drawBarrel, drawFloor, drawSignalIcon, drawGround, drawHead, drawItemTile, drawStatic, drawDynamic, drawGhosts, drawWireIcon, drawZombieIcon, groundKey, setMap, setOrangeFire, warmSprites } from './render';
 import { drawBeltIcon } from './factory';
 import { Input, PadReader, pilotAim, typing } from './input';
@@ -118,6 +118,8 @@ try {
 const prefs: Prefs = load('prefs', readPrefs);
 /** The CPU players of the current arena (players 1 and up). */
 let bots: Bot[] = [];
+/** the decoys' Hard CPU brains (each decoy roams on its own: bot.ts `decoyInputs`) */
+let decoyBrains = createDecoyBrains(0);
 /** Whose blast caught you this round: a player id, CRUSHED for a falling block, TRAIN, TNT_BLAST, or -1 if you are still in. */
 let blastedBy = -1;
 const CRUSHED = -2;
@@ -136,11 +138,8 @@ let hordeTipShown = false;
 /** the first laptop picked up here in a match gets a tip saying what it does */
 let laptopTipShown = false;
 /** the tip that a train is coming has been shown this match (the first time its bell rings) */
-/** the first decoy, and the first trip wire, picked up here in a match get a tip saying what they do */
-let decoyTipShown = false;
-let torchTipShown = false;
-let wireTipShown = false;
-let bubbleTipShown = false;
+/** the power-ups whose first-time tip has been shown this match (the decoy, flashlight, trip wire, bubble, overclock and scrambler) */
+const kindTipsShown = new Set<string>();
 const playTip = $('playTip');
 /** The bubbles over the robots: what each said in the quick chat (quick.ts) */
 const bubbles = createBubbles($('bubbles'), (i) => colorById(world.players[i]?.colorId ?? 'gold').glow);
@@ -303,6 +302,7 @@ function newWorld(): void {
   world = createWorld(worldConfig(setup, myColor, seed, guests.map((g) => g.colorId)));
   bubbles.clear();
   bots = matchCpus().map((c, i) => createBot(i + 1 + guests.length, c.level, seed));
+  decoyBrains = createDecoyBrains(seed);
   blastedBy = -1;
   hurried = -1;
   counted = false;
@@ -933,7 +933,7 @@ function soundOf(e: GameEvent): void {
   else if (e.type === 'alarm') sfx.alarm();
   else if (e.type === 'reverse') sfx.reverse();
   else if (e.type === 'flash') sfx.flash();
-  else if (e.type === 'pickup') e.kind === 'curse' ? sfx.curse() : e.kind === 'bubble' ? sfx.bubble() : sfx.pickup();
+  else if (e.type === 'pickup') e.kind === 'curse' ? sfx.curse() : e.kind === 'bubble' ? sfx.bubble() : e.kind === 'clock' ? sfx.clock() : e.kind === 'scramble' ? sfx.scramble() : sfx.pickup();
   else if (e.type === 'pop') sfx.pop();
   else if (e.type === 'shield') sfx.shield();
   else if (e.type === 'kick' || e.type === 'throw') sfx.kick();
@@ -966,6 +966,7 @@ function tick(): void {
     inputs[0] = pilot(input.state(), world.players[0]);
     guests.forEach((g, i) => (inputs[i + 1] = pilot(input.reader(g.pad)?.state(), world.players[i + 1])));
     for (const b of bots) inputs[b.id] = botInput(world, b);
+    decoyInputs(world, decoyBrains, inputs); // (the decoys' presses, after the players')
   }
   advance(inputs);
 }
@@ -1025,17 +1026,16 @@ function advance(inputs: (PlayerInput | undefined)[]): void {
   }
   for (const [kind, tip] of [
     ['torch', 'flashlight! It lights 3 tiles round you for 15 s'],
-    ['decoy', 'decoy! Two copies of you copy your moves for 15 s'],
+    ['decoy', 'decoy! Two copies of you roam and drop fake bombs for 15 s'],
     ['wire', 'trip wire! Between two blocks, B strings it. Walk into it and the lane blows'],
     ['bubble', 'bubble! You float over everything for 6 s: safe, but no bombs'],
+    ['clock', 'overclock! Top speed for 4 s, then slow while you cool down'],
+    ['scramble', 'scrambler! Your directions are turned round for 6 s'],
   ] as const) {
-    if (kind === 'decoy' ? decoyTipShown : kind === 'torch' ? torchTipShown : kind === 'bubble' ? bubbleTipShown : wireTipShown) continue;
+    if (kindTipsShown.has(kind)) continue;
     const got = world.events.find((e) => e.type === 'pickup' && e.kind === kind && (net ? e.player === mi : human(e.player)));
     if (got && got.type === 'pickup') {
-      if (kind === 'decoy') decoyTipShown = true;
-      else if (kind === 'torch') torchTipShown = true;
-      else if (kind === 'bubble') bubbleTipShown = true;
-      else wireTipShown = true;
+      kindTipsShown.add(kind);
       showTip(`${couch() ? `${nameOf(got.player)}: a` : 'A'} ${tip}`);
     }
   }
@@ -2416,7 +2416,10 @@ function onRound(w: World, s: Seat[], score: Score, fresh: boolean): void {
     redrawStatic();
     return;
   }
-  if (fresh && roundNo <= 1) angelTipShown = laptopTipShown = decoyTipShown = wireTipShown = torchTipShown = bubbleTipShown = hordeTipShown = false; // a new match
+  if (fresh && roundNo <= 1) {
+    angelTipShown = laptopTipShown = hordeTipShown = false; // a new match
+    kindTipsShown.clear();
+  }
   blastedBy = -1;
   hurried = -1;
   overShown = false;

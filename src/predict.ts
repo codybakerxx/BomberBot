@@ -230,11 +230,14 @@ export class Predictor {
     const bombs = w.bombs.some((b) => b.state === 'held' && b.heldBy !== this.me)
       ? w.bombs.map((b) => (b.state === 'held' && b.heldBy !== this.me && players[b.heldBy] ? { ...b, x: players[b.heldBy].x, y: players[b.heldBy].y } : b))
       : w.bombs;
-    // (their decoys too, where they were with them: drawn ahead of them, a decoy would move a moment before its
-    // robot did, and so give it away; yours walk with you, in the picture)
-    const theirs = (h && h.tick === this.remoteTick ? h.decoys : base.decoys).filter((d) => d.id !== this.me);
-    const decoys = w.decoys.length || theirs.length
-      ? [...w.decoys.filter((d) => d.id === this.me), ...theirs.map((d) => (shift ? { ...d, born: d.born + shift, popped: d.popped >= 0 ? d.popped + shift : -1 } : d))]
+    // (the decoys too, where they were with the others: drawn ahead of them, a decoy would move a moment before
+    // its robot did, and so give it away. Yours as well: each walks on its own, by inputs only the server has, so
+    // in the picture it would stand still. One that has only just appeared in the picture, from a decoy you
+    // picked up there, stands where it appeared until the server's word on it comes)
+    const past = h && h.tick === this.remoteTick ? h.decoys : base.decoys;
+    const fresh = w.decoys.filter((d) => d.id === this.me && d.born > this.remoteTick);
+    const decoys = w.decoys.length || past.length
+      ? [...fresh, ...past.map((d) => (shift ? { ...d, born: d.born + shift, popped: d.popped >= 0 ? d.popped + shift : -1 } : d))]
       : w.decoys;
     this.shown = { ...w, players, bombs, decoys };
   }

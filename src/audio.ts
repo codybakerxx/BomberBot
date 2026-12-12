@@ -359,6 +359,28 @@ const sounds = {
     hiss({ kind: 'highpass', from: 2600, to: 6000, dur: 0.12, vol: 0.12 });
     voice({ type: 'triangle', from: 220 * p, to: 110 * p, dur: 0.09, vol: 0.14, at: 0.16 });
   },
+  /** the overclock: a motor revving hard up to a whine, with a crackle of electricity on top */
+  clock: (): void => {
+    const p = vary(0.04);
+    voice({ type: 'sawtooth', from: 90 * p, to: 520 * p, dur: 0.42, vol: 0.1, lp: 900, lpTo: 3200, attack: 0.03 });
+    voice({ type: 'square', from: 180 * p, to: 1040 * p, dur: 0.36, vol: 0.04, lp: 2600, attack: 0.03 });
+    voice({ type: 'sine', from: 1400 * p, to: 2100 * p, dur: 0.22, vol: 0.06, at: 0.3, wobble: [32, 40] });
+    for (let k = 0; k < 4; k++) hiss({ kind: 'highpass', from: 4200, dur: 0.02, vol: 0.12, at: 0.08 + k * 0.08 });
+  },
+  /** the scrambler: a glitchy warble that jumps up and down in pitch, like a radio being tuned */
+  scramble: (): void => {
+    const p = vary(0.05);
+    for (const [f, at] of [
+      [660, 0],
+      [330, 0.06],
+      [880, 0.12],
+      [440, 0.18],
+      [990, 0.24],
+      [262, 0.3],
+    ] as const) voice({ type: 'square', from: f * p, to: f * 0.8 * p, dur: 0.06, vol: 0.06, at, lp: 2400 });
+    voice({ type: 'sine', from: 300 * p, to: 200 * p, dur: 0.4, vol: 0.12, wobble: [18, 60] });
+    hiss({ kind: 'bandpass', from: 1800, to: 900, q: 3, dur: 0.36, vol: 0.06, attack: 0.02 });
+  },
   /** a decoy popped: a soft pop and a puff of smoke */
   poof: (): void => {
     const p = vary(0.08);

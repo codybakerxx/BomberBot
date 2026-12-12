@@ -81,36 +81,40 @@ Each brick hides at most one power-up. You pick one up by standing on its tile. 
 | Shield | The next blast does not knock you out. Wears off after 30 seconds if not used. | One at a time |
 | Curse (skull) | A penalty: you walk at 85% of the starting speed for 8 seconds | |
 | Laptop | Held in your robot's hands. **B** flies a plane: steer it anywhere, and **A** drops its one bomb, which goes off where it lands. See Laptop below | One flight |
-| Decoy (two heads) | Two copies of your robot appear beside you and walk when you walk, one the same way, one the opposite way, for 15 seconds. See Decoy below | Two at a time |
+| Decoy (two heads) | Two copies of your robot appear beside you for 15 seconds. Each roams on its own like a Hard CPU player and drops fake bombs that look real but do nothing. See Decoy below | Two at a time |
 | Trip wire | **B**, standing between two solid blocks, strings it across that gap. Anyone who walks into it sets off a blast along the whole lane. See Trip wire below | 3 held |
 | Bubble | You are put in a see-through bubble at once and float off a random way over every block for 6 seconds, safe from everything but unable to place bombs, then it pops and you land on open floor. See Bubble below | |
+| Overclock (chip with a bolt) | Top speed for 4 seconds, then slower than the starting speed while you cool down for 4 seconds. See Overclock below | |
+| Scrambler (crossed arrows) | A penalty: for 6 seconds every direction you press is turned round (up walks down, left walks right). See Scrambler below | |
 
 <img src="screenshots/power-ups.png" width="560" alt="The power-ups in a row: bomb, flame, speed, boot, glove, shield, curse, laptop, decoy and trip wire. Below them, a robot inside a shield ring, a cursed robot with a small skull over its head, a robot with both, and a ring flying outward from a robot whose shield has just taken a blast">
 
 ### How rare each one is
 
-**60% of the bricks hide a power-up** (`ITEM_SHARE`): the lobby's **Power-up density** setting, from none to every brick (the owner's ask and name, 19 November 2026). Which one is drawn by each kind's weight (`ITEM_WEIGHT`), so each keeps its share of the power-ups however many there are: bombs and flames 28.8% of them each, speed 21.2%, boots and gloves 4.8% each, shields, curses, laptops, decoys, trip wires and bubbles 1.9% each. The chance under each brick is the two together (`ITEM_CHANCE`). The other columns are what that comes to in play, counted over 20,000 arenas by `experiments/item-rarity.ts`, at the usual 60%. An arena starts with about 81 bricks, and about 50 of them hide something (every chance was raised by a quarter in November 2026, the owner's ask: 38 before).
+**60% of the bricks hide a power-up** (`ITEM_SHARE`): the lobby's **Power-up density** setting, from none to every brick (the owner's ask and name, 19 November 2026). Which one is drawn by each kind's weight (`ITEM_WEIGHT`), so each keeps its share of the power-ups however many there are: bombs and flames 27.8% of them each, speed 20.4%, boots and gloves 4.6% each, shields, curses, laptops, decoys, trip wires, bubbles, overclocks and scramblers 1.9% each. The chance under each brick is the two together (`ITEM_CHANCE`). The other columns are what that comes to in play, counted over 20,000 arenas by `experiments/item-rarity.ts`, at the usual 60%. An arena starts with about 81 bricks, and about 50 of them hide something (every chance was raised by a quarter in November 2026, the owner's ask: 38 before).
 
 | Power-up | Chance under each brick | Average in an arena | Arenas with at least one | Arenas with two or more |
 |---|---|---|---|---|
-| Bomb | 17.3% | 14.0 | 100% | 100% |
-| Flame | 17.3% | 14.0 | 100% | 100% |
-| Speed | 12.7% | 10.2 | 100% | 100% |
-| Boot | 2.9% | 2.4 | 100% | 68% |
-| Glove | 2.9% | 2.4 | 100% | 69% |
-| Shield | 1.2% | 0.9 | 60% | 24% |
-| Curse | 1.2% | 0.9 | 61% | 24% |
-| Laptop | 1.2% | 1.3 | 100% | 24% |
-| Decoy | 1.2% | 1.3 | 100% | 23% |
-| Trip wire | 1.2% | 1.3 | 100% | 24% |
-| Bubble | 1.2% | 0.9 | 61% | 24% |
+| Bomb | 16.7% | 13.5 | 100% | 100% |
+| Flame | 16.7% | 13.5 | 100% | 100% |
+| Speed | 12.2% | 9.9 | 100% | 100% |
+| Boot | 2.8% | 2.3 | 100% | 66% |
+| Glove | 2.8% | 2.4 | 100% | 66% |
+| Shield | 1.1% | 0.9 | 60% | 23% |
+| Curse | 1.1% | 0.9 | 60% | 23% |
+| Laptop | 1.1% | 1.3 | 100% | 23% |
+| Decoy | 1.1% | 1.3 | 100% | 22% |
+| Trip wire | 1.1% | 1.3 | 100% | 23% |
+| Bubble | 1.1% | 0.9 | 59% | 22% |
+| Overclock | 1.1% | 0.9 | 59% | 23% |
+| Scrambler | 1.1% | 0.9 | 59% | 23% |
 | Nothing | 40% | | | |
 
-- The **shield**, the **curse** and the **bubble** are very rare on purpose. Each is missing from nearly four arenas in ten, and when one is there it is usually the only one. (The bubble is rare by default at the owner's ask, 12 December 2026: Custom power-ups › Bubble › How often makes it commoner for a match, and its weight in `ITEM_WEIGHT` is the default.)
+- The **shield**, the **curse**, the **bubble**, the **overclock** and the **scrambler** are very rare on purpose. Each is missing from nearly four arenas in ten, and when one is there it is usually the only one. (The bubble is rare by default at the owner's ask, 12 December 2026: Custom power-ups › Bubble › How often makes it commoner for a match, and its weight in `ITEM_WEIGHT` is the default.)
 - Every arena has at least one **boot**, one **glove**, one **laptop**, one **decoy** and one **trip wire** (`SURE_KINDS`). If the dice give none, one is placed under a brick that would otherwise be empty. Nothing else is guaranteed. (The laptop, the decoy and the trip wire are as rare under a brick as the shield; the one made sure of is why an arena averages more.)
 - These are what an arena *hides*. Fewer are picked up: a power-up lying in the open is destroyed by a blast, and some bricks are never broken.
 - The **boot** and the **glove** are the next rarest: two or three of each in an arena, and in three arenas in ten there is only the one.
-- The first five began at 40% of bricks between them and were raised to 46% in the same mix. The shield and the curse added 1% each. Then the boot and the glove went from 6% to 4% each and later to 2.5% each, and what they gave up went to the bomb, the flame and speed (now 15%, 15% and 11%). The total stayed at 48%, until every chance was raised by a quarter (60% in all) at the owner's ask in November 2026. The laptop added 1.25% (61.25%) on 18 November 2026. On 19 November 2026 the total became the Power-up density setting, 60% by default, the laptop sharing it with the rest (each kind's chance about 2% less than the day before). The decoy and the trip wire came on 26 November 2026, sharing it too (each other kind's chance about 4% less), and the bubble on 12 December 2026 (each other kind's chance about 2% less).
+- The first five began at 40% of bricks between them and were raised to 46% in the same mix. The shield and the curse added 1% each. Then the boot and the glove went from 6% to 4% each and later to 2.5% each, and what they gave up went to the bomb, the flame and speed (now 15%, 15% and 11%). The total stayed at 48%, until every chance was raised by a quarter (60% in all) at the owner's ask in November 2026. The laptop added 1.25% (61.25%) on 18 November 2026. On 19 November 2026 the total became the Power-up density setting, 60% by default, the laptop sharing it with the rest (each kind's chance about 2% less than the day before). The decoy and the trip wire came on 26 November 2026, sharing it too (each other kind's chance about 4% less), the bubble on 12 December 2026 (each other kind's chance about 2% less), and the overclock and the scrambler later the same day (each other kind's chance about 4% less).
 
 ### Shield
 
@@ -132,6 +136,7 @@ Each brick hides at most one power-up. You pick one up by standing on its tile. 
 - A small skull floats over the robot, and blinks for the last 2 seconds.
 - Afterwards the robot is back to its usual speed, with every speed power-up it had.
 - A second curse starts the 8 seconds again.
+- The curse wins over the overclock: a cursed robot walks at the curse's speed even in an overclock's burst. It has nothing to do with the scrambler; a robot can have both at once (the two signs float side by side).
 - A blast destroys a curse lying in the open, like any power-up.
 
 ### Laptop
@@ -151,13 +156,16 @@ Each brick hides at most one power-up. You pick one up by standing on its tile. 
 
 ### Decoy
 
-*`makeDecoys`, `moveDecoys` and `popDecoy` in sim.ts (the owner's design, 26 November 2026; the numbers are Claude's)*
+*`makeDecoys`, `moveDecoys`, `placeFake`, `stepFakes` and `popDecoy` in sim.ts, `decoyInputs` in bot.ts (the owner's design, 26 November 2026, reworked at his ask on 12 December 2026; the numbers are Claude's)*
 
 - Picking one up makes **two copies** of your robot appear on the free tiles nearest you (open floor with no bomb, blast or block about to land, found step by step across the floor, at most 6 steps away), each in a puff of smoke.
-- They **walk whenever you walk**: the nearer one the way you are asked to go, the other the **opposite** way. They move by the same rules as a robot (lining up for turns, sliding on ice, carried by belts) and stand still when you do, or while you fly a laptop's plane. They show your shield, curse and laptop too, so nothing gives them away. They do not drop bombs, pick up power-ups, kick bombs or set off trip wires, and robots and bombs pass through them.
-- Any **blast**, whoever's, pops one in a puff of smoke, and so does a **falling block** or the **train**. Otherwise they vanish after **15 seconds** (`DECOY_TICKS`; the owner's pick). They go when you are knocked out.
+- **Each roams on its own** (12 December 2026; they used to copy your moves). Each is steered by its own **Hard CPU player** (`decoyInputs`), so it walks, dodges and goes after a rival as a Hard one would. With two or more rivals the two go after different ones; with one, the second roams. They move by the same rules as a robot (lining up for turns, sliding on ice, carried by belts) at your speed, overclock and curse included.
+- **They drop fake bombs** that look, glow, tick and go off exactly like yours, in your colours, with the same blast and the same sound, but **do nothing**: the blast harms nobody, breaks no brick, destroys no power-up and sets off no bomb, and it stops where a real blast would. Robots walk through a fake bomb. Each decoy has as many out at a time as you have bombs, with your flame. A real blast reaching a fake bomb sets it off early, and so does the train.
+- **Bombs do not hurt them**: no blast pops a decoy, real or fake. A **falling block** or the **train** still does. Otherwise they vanish after **15 seconds** (`DECOY_TICKS`; the owner's pick). They go when you are knocked out.
+- They show your shield, curse, scrambler, overclock and laptop too, so nothing gives them away. They do not pick up power-ups, kick or throw bombs or set off trip wires, and robots and bombs pass through them.
 - Another decoy replaces the two you have: two at a time.
-- Decoys look exactly like their robot, on your own screen too (the owner's ask, 27 November 2026: they used to be a little see-through for you). Everyone sees them exactly as they see you, and the CPU players cannot tell them apart either: they go after decoys too.
+- Decoys look exactly like their robot, on your own screen too (the owner's ask, 27 November 2026). Everyone sees them exactly as they see you, and the CPU players cannot tell them apart either: they go after decoys, and they run from fake bombs as from real ones (not from their own decoys' or a teammate's).
+- Online, the server steers the decoys like the CPU players, so everyone sees them go the same way.
 
 ### Trip wire
 
@@ -183,6 +191,26 @@ Each brick hides at most one power-up. You pick one up by standing on its tile. 
 - After **6 seconds** (`BUBBLE_TICKS`) it pops, and you land on the **open path tile nearest** the bubble, measured in a straight line from where it was (the owner's ask, 12 December 2026): floor with no bomb, blast, trip wire or block about to land on it. That can be a pocket shut in by bricks; it is still the nearest. Two tiles the same distance away: the one higher up, then the one further left. You can be hit the moment you land. A button held through the pop counts only once you let go of it and press again.
 - Drawn: your robot a little above its shadow, inside a clear bubble with a soap film's colours round its rim; in its last 1.5 seconds it wobbles harder and blinks. Then a ring of foam and spray where it popped, and your robot drops to the floor. It has its own sounds, Bubble and Bubble popping (Settings › Sound › Power-ups).
 - CPU players walk to a bubble like any power-up (not as keenly as a bomb or a flame), press nothing while they float, and leave alone a rival who is floating: nothing can reach it.
+
+### Overclock
+
+*`applyItem` and `playerSpeed` in sim.ts (the owner's pick from Claude's list, 12 December 2026; the numbers are Claude's)*
+
+- Picking one up gives **4 seconds at top speed** (`CLOCK_BURST_TICKS`): 6.05 tiles a second, one step past what six speed power-ups give, whatever speed you had.
+- Then **4 seconds cooling down** (`CLOCK_COOL_TICKS`): you start at 70% of the starting speed (1.79 tiles a second) and pick up steadily back to your own speed, speed power-ups and all.
+- Drawn: lime sparks off the robot in the burst, puffs of steam while it cools. It has its own sound, Overclock (Settings › Sound › Power-ups).
+- A curse wins over it while both last. A second overclock starts the 8 seconds again.
+- CPU players go for it like a speed power-up (less keenly when they are already at top speed).
+
+### Scrambler
+
+*`applyItem` and `step` in sim.ts (the owner's pick from Claude's list, 12 December 2026; the numbers are Claude's)*
+
+- A penalty to stay away from, in magenta with two crossed arrows. Walking onto it picks it up.
+- For **6 seconds** (`SCRAMBLE_TICKS`) every direction is turned round: up walks down, left walks right, on every kind of controls. A and B work as usual, and a laptop's plane is steered as usual.
+- Two small crossed arrows float over the robot, and blink for the last 2 seconds. It has its own sound, Scrambler.
+- It is separate from the curse: the curse slows you, the scrambler turns you round, and a robot can have both. A second scrambler starts the 6 seconds again.
+- CPU players never go for one, and Normal and Hard walk round one. A scrambled CPU player turns its own presses round, so it still goes where it means to.
 
 ## Kicking
 
@@ -550,6 +578,10 @@ All of these are named constants near the top of `src/sim.ts`. Changing one chan
 | `SHIELD_GRACE_TICKS` | 30 | After a shield takes a blast, how long blasts do no harm (0.5 s) |
 | `CURSE_TICKS` | 480 | How long a curse lasts (8 s) |
 | `CURSE_SPEED` | 0.85 | Walking speed while cursed, as a share of the starting speed |
+| `CLOCK_BURST_TICKS`, `CLOCK_COOL_TICKS` | 240, 240 | The overclock: 4 s at top speed, then 4 s cooling down |
+| `CLOCK_SPEED` | 0.1008 | Speed in an overclock's burst, in tiles per tick (6.05 a second: one speed power-up past the most) |
+| `CLOCK_COOL_SPEED` | 0.7 | Speed at the start of the cool-down, as a share of the starting speed; it rises steadily back to the robot's own |
+| `SCRAMBLE_TICKS` | 360 | How long a scrambler turns a robot's directions round (6 s) |
 | `BUBBLE_TICKS` | 360 | How long a bubble floats before it pops (6 s) |
 | `BUBBLE_SPEED` | 2 / 60 (0.0333) | How fast a bubble drifts, in tiles per tick (2 a second), any way (one of `PLANE_STEP`'s headings, picked at random) |
 | `PLANE_TICKS` | 360 | Longest flight (6 s; 8 s at first, 16 s from 19 to 23 November 2026) |

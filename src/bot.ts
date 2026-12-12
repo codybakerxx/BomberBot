@@ -80,6 +80,9 @@ import {
   playerSpeed,
   makeRng,
   cloneWorld,
+  decoyInput,
+  fakesOf,
+  type Decoy,
   step,
   walkRobot,
   WIRE_REACH,
@@ -1413,13 +1416,18 @@ function iceSlide(speed: number): number {
  * else stands still.
  */
 function survives(world: World, id: number, prefix: PlayerInput[], path: number[]): boolean {
-  return playOut(seenCopy(world), id, prefix, path);
+  return playOut(seenCopy(world, id), id, prefix, path);
 }
 
-/** A copy of the world to try moves out on, as a player knows it: a train whose warning has not started is left in its tunnel. */
-function seenCopy(world: World): World {
+/**
+ * A copy of the world to try moves out on, as a player knows it: a train whose warning has not started is left in
+ * its tunnel. Player `id`'s directions are not turned round in it: the moves tried are the ones it means, and the
+ * scrambler is allowed for when they are pressed (`botInput`).
+ */
+function seenCopy(world: World, id: number): World {
   const w = cloneWorld(world);
   if (w.train && w.train.warnAt > w.tick) w.train = null;
+  if (w.players[id]) w.players[id].scrambleTicks = 0;
   return w;
 }
 
@@ -1474,13 +1482,18 @@ function bombEffect(world: World, D: Danger, cx: number, cy: number, range: numb
     }
   }
   let items = 0;
-  for (const it of world.items) if (it.kind !== 'curse' && tiles.includes(it.cy * world.w + it.cx)) items++; // a curse is no loss
+  for (const it of world.items) if (!shunned(it.kind) && tiles.includes(it.cy * world.w + it.cx)) items++; // a curse or a scrambler is no loss
   return { tiles, bricks, items };
+}
+
+/** The power-ups a CPU player never goes for, and walks round if its level dodges curses: the curse and the scrambler. */
+function shunned(kind: ItemKind): boolean {
+  return kind === 'curse' || kind === 'scramble';
 }
 
 /** How much each power-up is worth going out of the way for. */
 function itemWorth(p: Player, kind: ItemKind, spec: LevelSpec): number {
-  if (kind === 'curse' || p.zombie) return 0; // never worth walking to (and a zombie cannot pick power-ups up)
+  if (shunned(kind) || p.zombie) return 0; // never worth walking to (and a zombie cannot pick power-ups up)
   if (spec.kitSense) {
     // enough of a thing: a little worth having, the most there is: nothing (it would walk to it for nothing)
     if (kind === 'fire') return p.fire >= MAX_FIRE ? 0 : p.fire >= 4 ? 0.8 : 3;
@@ -1493,6 +1506,7 @@ function itemWorth(p: Player, kind: ItemKind, spec: LevelSpec): number {
     if (kind === 'wire') return p.wires >= MAX_WIRES ? 0 : p.wires ? 0.6 : 2;
     if (kind === 'decoy') return 1.6;
     if (kind === 'bubble') return 1;
+    if (kind === 'clock') return p.speed >= MAX_SPEED_ITEMS ? 0.6 : 1.8; // (a short burst: less than a speed of its own)
   }
   if (kind === 'shield') return p.shieldTicks > 10 * TICK_HZ ? 0.5 : 3.4;
   if (kind === 'kick') return p.canKick ? 0.2 : 2;
@@ -1501,6 +1515,7 @@ function itemWorth(p: Player, kind: ItemKind, spec: LevelSpec): number {
   if (kind === 'wire') return p.wires >= MAX_WIRES ? 0 : 1.4;
   if (kind === 'decoy') return 1.4;
   if (kind === 'bubble') return 1.2;
+  if (kind === 'clock') return 1.8;
   if (kind === 'speed') return 2.6;
   return 3;
 }
@@ -1557,7 +1572,123 @@ function inSquare(world: World, me: Player): boolean {
   return world.roundTicks > 0 && world.tick >= world.roundTicks && keptOpen(world.w, world.h, tileOf(world, me));
 }
 
+/**
+ * What CPU player `bot` presses this tick. Call once per tick, before step(), and pass the result as that
+ * player's input.
+ *
+ * It sees a decoy's fake bombs and blasts as real ones (it cannot tell them apart: they look, glow and sound just
+ * the same), except its own decoys' and its teammates'. While a scrambler has its directions turned round it
+ * presses the opposite of the way it means to go, so it still goes where it means to (every level: it knows
+ * which way is which on its own controls; a human has to think about it).
+ */
 export function botInput(world: World, bot: Bot): PlayerInput {
+  const out = think(fooled(world, bot.id), bot);
+  const me = world.players[bot.id];
+  return me && me.scrambleTicks > 0 && out.dir ? { ...out, dir: BACK[out.dir] } : out;
+}
+
+/**
+ * The world as player `viewer` takes it: the decoys' fake bombs among the real bombs and their fake blasts among
+ * the real blasts, but for those of its own decoys and its teammates' (it knows those are fake). The same object
+ * as `world` when there are none; otherwise made once a tick for each viewer (so what is worked out about the
+ * bombs in it is kept for the tick: `memoOf`).
+ */
+function fooled(world: World, viewer: number): World {
+  if (!world.fakeBombs.length && !world.fakeFlames.length) return world;
+  const me = world.players[viewer];
+  const theirs = (owner: number): boolean => {
+    const o = world.players[owner];
+    return !me || !o || (owner !== viewer && !allies(me, o));
+  };
+  const bombs = world.fakeBombs.filter((b) => theirs(b.owner));
+  const flames = world.fakeFlames.filter((f) => theirs(f.owner));
+  if (!bombs.length && !flames.length) return world;
+  let views = fooledViews.get(world);
+  if (!views || views.tick !== world.tick) fooledViews.set(world, (views = { tick: world.tick, by: new Map() }));
+  let v = views.by.get(viewer);
+  if (!v) views.by.set(viewer, (v = { ...world, bombs: [...world.bombs, ...bombs], flames: [...world.flames, ...flames], fakeBombs: [], fakeFlames: [] }));
+  return v;
+}
+const fooledViews = new WeakMap<World, { tick: number; by: Map<number, World> }>();
+
+// ---------------------------------------------------------------- decoys
+
+/**
+ * The decoys' brains (the owner's ask, 12 December 2026: each decoy moves on its own, its own way, like a Hard
+ * CPU player). Each decoy that is up has a Hard CPU player of its own, made when it appears and dropped when it
+ * pops, which plays it as if it were its robot: it hunts the other robots, blasts bricks and runs from blasts,
+ * so it looks just like a robot playing. Kept by whoever runs the CPU players (the page on its own, the server
+ * online), with the same seed as theirs, so it plays the same on every screen.
+ */
+export interface DecoyBrains {
+  seed: number;
+  /** by decoy: its robot's id, which of its decoys it is and when it appeared */
+  bots: Map<string, Bot>;
+}
+export function createDecoyBrains(seed: number): DecoyBrains {
+  return { seed, bots: new Map() };
+}
+/** How long a decoy leaves the tile it dropped a fake bomb from before dropping one there again (its blast breaks no bricks, so the brick it went for is still there). */
+const FAKE_AGAIN = 8 * TICK_HZ;
+
+/**
+ * Put each decoy's presses for this tick into `inputs`, at `decoyInput` (after the players'). Call once per
+ * tick, before step(), like botInput.
+ */
+export function decoyInputs(world: World, brains: DecoyBrains, inputs: (PlayerInput | undefined)[]): void {
+  if (!world.decoys.length) {
+    brains.bots.clear();
+    return;
+  }
+  const up = new Set<string>();
+  for (const d of world.decoys) {
+    if (d.popped >= 0) continue;
+    const key = `${d.id}:${d.slot}:${d.born}`;
+    up.add(key);
+    let bot = brains.bots.get(key);
+    if (!bot) {
+      bot = createBot(d.id, 'hard', (brains.seed ^ Math.imul(d.born + 1, 0x85ebca6b) ^ Math.imul(d.slot + 7, 0x27d4eb2f)) >>> 0);
+      brains.bots.set(key, bot);
+    }
+    const view = decoyView(world, d);
+    const out = think(view, bot);
+    if (out.a) bot.avoid.set(tileOf(view, view.players[d.id]), world.tick + FAKE_AGAIN);
+    inputs[decoyInput(world, d.id, d.slot)] = { dir: out.dir, a: out.a, b: false };
+  }
+  for (const key of [...brains.bots.keys()]) if (!up.has(key)) brains.bots.delete(key);
+}
+
+/**
+ * The world as decoy `d`'s brain plays it: the decoy in its robot's place (its robot is not there: it is the
+ * robot, as far as it knows), its fellow decoys still about, every bomb and blast as real (its own fake ones too:
+ * it runs from them, as a robot would), no power-ups (a decoy picks none up) and none of the tools a decoy cannot
+ * use (it only walks and drops bombs).
+ */
+function decoyView(world: World, d: Decoy): World {
+  const me: Player = { ...d, laptop: false, canKick: false, canGrab: false, wires: 0, carrying: 0, scrambleTicks: 0, flying: 0, bubbleTicks: 0, activeBombs: fakesOf(world, d) };
+  delete (me as Partial<Decoy>).popped; // (not a decoy to itself: `inView`)
+  const players = world.players.slice();
+  players[d.id] = me;
+  // so the two go their own ways and not round together after the same robot: each hunts its own rival (the
+  // first decoy the first rival, the second the second...), and with only one rival about the second hunts none
+  // (it goes off after bricks); the others are not there to it
+  const owner = world.players[d.id];
+  const rivals = world.players.filter((p) => p.id !== d.id && p.alive && !(owner && allies(owner, p)));
+  const mine = rivals.length > 1 ? rivals[d.slot % rivals.length] : d.slot === 0 ? rivals[0] : undefined;
+  for (const r of rivals) if (r !== mine) players[r.id] = { ...r, alive: false, angel: false };
+  return {
+    ...world,
+    players,
+    decoys: world.decoys.filter((o) => o !== d),
+    items: [],
+    bombs: [...world.bombs.filter((b) => !(b.state === 'held' && b.heldBy === d.id)), ...world.fakeBombs],
+    flames: [...world.flames, ...world.fakeFlames],
+    fakeBombs: [],
+    fakeFlames: [],
+  };
+}
+
+function think(world: World, bot: Bot): PlayerInput {
   const me = world.players[bot.id];
   if (!me) return NONE;
   if (!me.alive) {
@@ -1599,7 +1730,7 @@ export function botInput(world: World, bot: Bot): PlayerInput {
   let own = walls;
   if (spec.dodgeCurse) {
     for (const it of world.items) {
-      if (it.kind !== 'curse') continue;
+      if (!shunned(it.kind)) continue; // (a scrambler too: as bad to walk into)
       if (own === walls) own = walls.slice();
       own[it.cy * world.w + it.cx] = 1;
     }
@@ -2452,7 +2583,7 @@ function chooseGoal(c: Ctx, reach: Reach, enemies: Player[]): Goal | null {
     if ((!best || score > best.score) && !(world.ice && t !== S && !legOkTo({ world, p: me, walls: c.own }, D, reach, t, spec.margin, false))) best = { kind, tile: t, score };
   };
 
-  for (const it of world.items) if (it.kind !== 'curse') offer('item', it.cy * world.w + it.cx, itemWorth(me, it.kind, spec) * 4);
+  for (const it of world.items) if (!shunned(it.kind)) offer('item', it.cy * world.w + it.cx, itemWorth(me, it.kind, spec) * 4);
 
   // a block is due on its own tile (not soon enough to run from): the nearest tile that will last longer is worth going to
   if (hasDanger(D, S)) {
@@ -2730,7 +2861,7 @@ type Driver = (w: World, me: Player, t: number) => PlayerInput | 'done' | 'fail'
  */
 function tryOut(c: Ctx, driver: Driver): PlayerInput[] | null {
   const { world, bot, spec } = c;
-  const w = seenCopy(world);
+  const w = seenCopy(world, bot.id);
   const me = w.players[bot.id];
   const prefix: PlayerInput[] = [];
   const inputs: (PlayerInput | undefined)[] = [];

@@ -185,7 +185,7 @@ function play(seed: number, link: [number, number, number], hostFrameMs: number,
     if (now >= serverAt) {
       serverAt += 8;
       room.advance(now);
-      const d = room.world!.decoys.find((o) => o.id === 1 && !o.mirror && o.popped < 0);
+      const d = room.world!.decoys.find((o) => o.id === 1 && o.slot === 0 && o.popped < 0);
       if (d) gaps.add(room.world!.players[1].y - d.y);
     }
     host.pump();
@@ -223,7 +223,7 @@ function play(seed: number, link: [number, number, number], hostFrameMs: number,
         }
       }
       // the friend's decoy on the host's screen: where it was at the same moment as the friend's robot shown
-      const d = host.pred.view().decoys.find((o) => o.id === 1 && !o.mirror && o.popped < 0);
+      const d = host.pred.view().decoys.find((o) => o.id === 1 && o.slot === 0 && o.popped < 0);
       if (d) {
         decoyFrames++;
         if (!gaps.has(host.pred.view().players[1].y - d.y)) decoyOff++;

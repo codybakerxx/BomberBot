@@ -11,7 +11,7 @@
 import { createWorld, ITEM_CHANCE, SOFT } from '../src/sim';
 
 const N = 20000;
-const names: Record<string, string> = { bomb: 'Bomb', fire: 'Flame', speed: 'Speed', kick: 'Boot', grab: 'Glove', shield: 'Shield', curse: 'Curse', laptop: 'Laptop', decoy: 'Decoy', wire: 'Trip wire', bubble: 'Bubble' };
+const names: Record<string, string> = { bomb: 'Bomb', fire: 'Flame', speed: 'Speed', kick: 'Boot', grab: 'Glove', shield: 'Shield', curse: 'Curse', laptop: 'Laptop', decoy: 'Decoy', wire: 'Trip wire', bubble: 'Bubble', clock: 'Overclock', scramble: 'Scrambler' };
 const total: Record<string, number> = {};
 const withOne: Record<string, number> = {};
 const withTwo: Record<string, number> = {};
@@ -31,7 +31,7 @@ for (let seed = 1; seed <= N; seed++) {
 }
 const pct = (x: number): string => `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`;
 console.log(`${N} arenas with four players. Bricks per arena: ${(bricks / N).toFixed(1)}. Power-ups per arena: ${(hiding / N).toFixed(1)}.\n`);
-console.log('power-up'.padEnd(10) + 'chance under a brick'.padStart(22) + 'average in an arena'.padStart(21) + 'arenas with at least one'.padStart(26) + 'with two or more'.padStart(18));
+console.log('power-up'.padEnd(11) + 'chance under a brick'.padStart(22) + 'average in an arena'.padStart(21) + 'arenas with at least one'.padStart(26) + 'with two or more'.padStart(18));
 for (const [k, c] of ITEM_CHANCE) {
-  console.log(names[k].padEnd(10) + `${(c * 100).toFixed(1)}%`.padStart(22) + (total[k] / N).toFixed(1).padStart(21) + pct((withOne[k] ?? 0) / N).padStart(26) + pct((withTwo[k] ?? 0) / N).padStart(18));
+  console.log(names[k].padEnd(11) + `${(c * 100).toFixed(1)}%`.padStart(22) + (total[k] / N).toFixed(1).padStart(21) + pct((withOne[k] ?? 0) / N).padStart(26) + pct((withTwo[k] ?? 0) / N).padStart(18));
 }
