@@ -309,6 +309,7 @@ export class Predictor {
       case 'pickup':
       case 'decoy':
       case 'wire':
+      case 'pop': // (a bubble pops on time, wherever it has drifted)
         return e.player === this.me;
       default:
         return false;

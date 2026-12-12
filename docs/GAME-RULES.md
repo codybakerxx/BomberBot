@@ -83,32 +83,34 @@ Each brick hides at most one power-up. You pick one up by standing on its tile. 
 | Laptop | Held in your robot's hands. **B** flies a plane: steer it anywhere, and **A** drops its one bomb, which goes off where it lands. See Laptop below | One flight |
 | Decoy (two heads) | Two copies of your robot appear beside you and walk when you walk, one the same way, one the opposite way, for 15 seconds. See Decoy below | Two at a time |
 | Trip wire | **B**, standing between two solid blocks, strings it across that gap. Anyone who walks into it sets off a blast along the whole lane. See Trip wire below | 3 held |
+| Bubble | You are put in a see-through bubble at once and float off a random way over every block for 6 seconds, safe from everything but unable to place bombs, then it pops and you land on open floor. See Bubble below | |
 
 <img src="screenshots/power-ups.png" width="560" alt="The power-ups in a row: bomb, flame, speed, boot, glove, shield, curse, laptop, decoy and trip wire. Below them, a robot inside a shield ring, a cursed robot with a small skull over its head, a robot with both, and a ring flying outward from a robot whose shield has just taken a blast">
 
 ### How rare each one is
 
-**60% of the bricks hide a power-up** (`ITEM_SHARE`): the lobby's **Power-up density** setting, from none to every brick (the owner's ask and name, 19 November 2026). Which one is drawn by each kind's weight (`ITEM_WEIGHT`), so each keeps its share of the power-ups however many there are: bombs and flames 29.4% of them each, speed 21.6%, boots and gloves 4.9% each, shields, curses, laptops, decoys and trip wires 2% each. The chance under each brick is the two together (`ITEM_CHANCE`). The other columns are what that comes to in play, counted over 20,000 arenas by `experiments/item-rarity.ts`, at the usual 60%. An arena starts with about 81 bricks, and about 50 of them hide something (every chance was raised by a quarter in November 2026, the owner's ask: 38 before).
+**60% of the bricks hide a power-up** (`ITEM_SHARE`): the lobby's **Power-up density** setting, from none to every brick (the owner's ask and name, 19 November 2026). Which one is drawn by each kind's weight (`ITEM_WEIGHT`), so each keeps its share of the power-ups however many there are: bombs and flames 28.8% of them each, speed 21.2%, boots and gloves 4.8% each, shields, curses, laptops, decoys, trip wires and bubbles 1.9% each. The chance under each brick is the two together (`ITEM_CHANCE`). The other columns are what that comes to in play, counted over 20,000 arenas by `experiments/item-rarity.ts`, at the usual 60%. An arena starts with about 81 bricks, and about 50 of them hide something (every chance was raised by a quarter in November 2026, the owner's ask: 38 before).
 
 | Power-up | Chance under each brick | Average in an arena | Arenas with at least one | Arenas with two or more |
 |---|---|---|---|---|
-| Bomb | 17.6% | 14.3 | 100% | 100% |
-| Flame | 17.6% | 14.3 | 100% | 100% |
-| Speed | 12.9% | 10.4 | 100% | 100% |
-| Boot | 2.9% | 2.5 | 100% | 69% |
-| Glove | 2.9% | 2.5 | 100% | 69% |
-| Shield | 1.2% | 0.9 | 62% | 25% |
+| Bomb | 17.3% | 14.0 | 100% | 100% |
+| Flame | 17.3% | 14.0 | 100% | 100% |
+| Speed | 12.7% | 10.2 | 100% | 100% |
+| Boot | 2.9% | 2.4 | 100% | 68% |
+| Glove | 2.9% | 2.4 | 100% | 69% |
+| Shield | 1.2% | 0.9 | 60% | 24% |
 | Curse | 1.2% | 0.9 | 61% | 24% |
 | Laptop | 1.2% | 1.3 | 100% | 24% |
-| Decoy | 1.2% | 1.3 | 100% | 24% |
-| Trip wire | 1.2% | 1.3 | 100% | 25% |
+| Decoy | 1.2% | 1.3 | 100% | 23% |
+| Trip wire | 1.2% | 1.3 | 100% | 24% |
+| Bubble | 1.2% | 0.9 | 61% | 24% |
 | Nothing | 40% | | | |
 
-- The **shield** and the **curse** are very rare on purpose. Each is missing from nearly four arenas in ten, and when one is there it is usually the only one.
+- The **shield**, the **curse** and the **bubble** are very rare on purpose. Each is missing from nearly four arenas in ten, and when one is there it is usually the only one. (The bubble is rare by default at the owner's ask, 12 December 2026: Custom power-ups › Bubble › How often makes it commoner for a match, and its weight in `ITEM_WEIGHT` is the default.)
 - Every arena has at least one **boot**, one **glove**, one **laptop**, one **decoy** and one **trip wire** (`SURE_KINDS`). If the dice give none, one is placed under a brick that would otherwise be empty. Nothing else is guaranteed. (The laptop, the decoy and the trip wire are as rare under a brick as the shield; the one made sure of is why an arena averages more.)
 - These are what an arena *hides*. Fewer are picked up: a power-up lying in the open is destroyed by a blast, and some bricks are never broken.
 - The **boot** and the **glove** are the next rarest: two or three of each in an arena, and in three arenas in ten there is only the one.
-- The first five began at 40% of bricks between them and were raised to 46% in the same mix. The shield and the curse added 1% each. Then the boot and the glove went from 6% to 4% each and later to 2.5% each, and what they gave up went to the bomb, the flame and speed (now 15%, 15% and 11%). The total stayed at 48%, until every chance was raised by a quarter (60% in all) at the owner's ask in November 2026. The laptop added 1.25% (61.25%) on 18 November 2026. On 19 November 2026 the total became the Power-up density setting, 60% by default, the laptop sharing it with the rest (each kind's chance about 2% less than the day before). The decoy and the trip wire came on 26 November 2026, sharing it too (each other kind's chance about 4% less).
+- The first five began at 40% of bricks between them and were raised to 46% in the same mix. The shield and the curse added 1% each. Then the boot and the glove went from 6% to 4% each and later to 2.5% each, and what they gave up went to the bomb, the flame and speed (now 15%, 15% and 11%). The total stayed at 48%, until every chance was raised by a quarter (60% in all) at the owner's ask in November 2026. The laptop added 1.25% (61.25%) on 18 November 2026. On 19 November 2026 the total became the Power-up density setting, 60% by default, the laptop sharing it with the rest (each kind's chance about 2% less than the day before). The decoy and the trip wire came on 26 November 2026, sharing it too (each other kind's chance about 4% less), and the bubble on 12 December 2026 (each other kind's chance about 2% less).
 
 ### Shield
 
@@ -170,6 +172,17 @@ Each brick hides at most one power-up. You pick one up by standing on its tile. 
 - CPU players string them now and then, and never walk into one (see `docs/CPU-PLAYERS.md`).
 
 <img src="screenshots/decoy-wire.png" width="390" alt="Your gold robot in the middle of the arena with its two decoys either side of it; two trip wires strung across lanes between pillars, a white wire between two small steel plates with lights; and down the right a pink blast running the whole length of a column, where a wire was set off">
+
+### Bubble
+
+*`startBubble`, `floatBubble` and `popBubble` in sim.ts (the owner's design, 12 December 2026; the speed and the landing rules are Claude's)*
+
+- Running into it puts you in a **see-through bubble at once**: nothing to press. It floats off a **random way**, any angle, not only along the lanes, at 2 tiles a second (`BUBBLE_SPEED`), **over every block, brick, bomb and blast**, bouncing off the outer wall. The way is picked by the rules from the moment and the robot, so everyone in an online match sees it go the same way.
+- While you float you are **protected from everything**: blasts, falling blocks, the train, trip wires, a zombie's touch. A shield you hold is kept. You **cannot place bombs** and **B does nothing**, and you pick up no power-ups. Other robots can place bombs under you, and a kicked bomb slides on under you.
+- A bomb you were carrying is set down where you stood; a plane you were flying comes home (the laptop is used up).
+- After **6 seconds** (`BUBBLE_TICKS`) it pops, and you land on the **open floor nearest** where it was: no block, brick, bomb, blast, trip wire or block about to land there, and with at least 5 tiles of floor you can walk to from it (`BUBBLE_ROOM`), so you are not dropped into a pocket of bricks too small to bomb your way out of (with no such tile left, the nearest open floor). You can be hit the moment you land. A button held through the pop counts only once you let go of it and press again.
+- Drawn: your robot a little above its shadow, inside a clear bubble with a soap film's colours round its rim; in its last 1.5 seconds it wobbles harder and blinks. Then a ring of foam and spray where it popped, and your robot drops to the floor. It has its own sounds, Bubble and Bubble popping (Settings › Sound › Power-ups).
+- CPU players walk to a bubble like any power-up (not as keenly as a bomb or a flame), press nothing while they float, and leave alone a rival who is floating: nothing can reach it.
 
 ## Kicking
 
@@ -537,6 +550,9 @@ All of these are named constants near the top of `src/sim.ts`. Changing one chan
 | `SHIELD_GRACE_TICKS` | 30 | After a shield takes a blast, how long blasts do no harm (0.5 s) |
 | `CURSE_TICKS` | 480 | How long a curse lasts (8 s) |
 | `CURSE_SPEED` | 0.85 | Walking speed while cursed, as a share of the starting speed |
+| `BUBBLE_TICKS` | 360 | How long a bubble floats before it pops (6 s) |
+| `BUBBLE_SPEED` | 2 / 60 (0.0333) | How fast a bubble drifts, in tiles per tick (2 a second), any way (one of `PLANE_STEP`'s headings, picked at random) |
+| `BUBBLE_ROOM` | 5 | A popped bubble lands its robot where it has at least this many tiles of open floor to walk on |
 | `PLANE_TICKS` | 360 | Longest flight (6 s; 8 s at first, 16 s from 19 to 23 November 2026) |
 | `PLANE_SPEED` | 0.055 | The plane's speed in tiles per tick (3.3 a second; it was 0.05, 3 a second, until 24 November 2026, and 0.08, 4.8 a second, before that) |
 | `TURN_STEPS`, `PLANE_TURN` | 9216, 52 | The plane's heading is kept in 9216ths of a turn, and turns at most 52 of them a tick (121.9° a second, a circle about 1.5 tiles across its middle; it was 40, 93.75°, until 24 November 2026; 4 in 1024ths, 84°; and before that 169°, in 256ths) |

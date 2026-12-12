@@ -44,9 +44,10 @@ export const TNT = 3;
  * the boot (kick bombs), the glove (lift and throw bombs), the shield, the
  * curse, the laptop (B flies a plane that drops bombs: see `launch`), the decoy (two copies of the robot
  * that walk when it walks: `makeDecoys`) and the trip wire (B strings it across a gap between two solid blocks;
- * a robot walking into it sets off a blast the length of the lane: `tripWire`).
+ * a robot walking into it sets off a blast the length of the lane: `tripWire`) and the bubble (the robot floats
+ * over everything in a see-through bubble for 6 s, safe and with no bombs, then it pops: `startBubble`).
  */
-export type ItemKind = 'bomb' | 'fire' | 'speed' | 'kick' | 'grab' | 'shield' | 'curse' | 'laptop' | 'decoy' | 'wire' | 'torch';
+export type ItemKind = 'bomb' | 'fire' | 'speed' | 'kick' | 'grab' | 'shield' | 'curse' | 'laptop' | 'decoy' | 'wire' | 'torch' | 'bubble';
 
 /**
  * What one player is asking for on one tick. Buttons are sent as "held or
@@ -183,6 +184,20 @@ export interface Player {
   ride?: number;
   /** trip wires held (the trip wire power-up, up to MAX_WIRES): B strings one across a gap between two solid blocks (`wireSpot`) */
   wires: number;
+  /**
+   * The bubble power-up (the owner's design, 12 December 2026): ticks left floating in a see-through bubble, 0
+   * when not in one. While above 0 the robot drifts at (bubbleVx, bubbleVy) tiles a tick, the way picked at
+   * random when it picked the bubble up, over every block and brick, bouncing off the outer wall
+   * (`floatBubble`). Nothing can knock it out, it picks nothing up, and A and B do nothing. At 0 the bubble pops
+   * and it lands on the nearest open floor (`popBubble`).
+   */
+  bubbleTicks: number;
+  bubbleVx: number;
+  bubbleVy: number;
+  /** the tick its last bubble popped (-1 none yet), and where the bubble was then, for drawing the pop and the drop to the floor */
+  bubblePop: number;
+  popX: number;
+  popY: number;
 }
 
 /**
@@ -365,7 +380,9 @@ export type GameEvent =
   /** this player strung a trip wire on tile (cx, cy) */
   | { type: 'wire'; player: number; cx: number; cy: number }
   /** `player` walked into `owner`'s trip wire on tile (cx, cy): its blast runs the length of the lane */
-  | { type: 'trip'; player: number; owner: number; cx: number; cy: number };
+  | { type: 'trip'; player: number; owner: number; cx: number; cy: number }
+  /** this player's bubble popped at (x, y), where it was floating; it has landed on the open floor nearest there */
+  | { type: 'pop'; player: number; x: number; y: number };
 
 /** What can knock a robot out. */
 export type KnockCause = 'blast' | 'block' | 'train' | 'tnt' | 'wire' | 'bite';
@@ -680,6 +697,7 @@ export const ITEM_WEIGHT: [ItemKind, number][] = [
   ['laptop', 4], // very rare, but every arena gets at least one (the owner's ask, 18 November 2026): see createWorld
   ['decoy', 4], // very rare, but every arena gets at least one (added 26 November 2026, the owner's design)
   ['wire', 4], // likewise
+  ['bubble', 4], // rare (the owner's ask, 12 December 2026: rare by default): as rare as the shield, its fellow protection, and not made sure of
 ];
 /** The chance under each brick of each kind, for a mix of weights and the share of bricks that hide one. */
 export function itemMix(weights: [ItemKind, number][], share: number): [ItemKind, number][] {
@@ -687,7 +705,7 @@ export function itemMix(weights: [ItemKind, number][], share: number): [ItemKind
   const of = Math.max(0, Math.min(1, share));
   return weights.map(([k, w]) => [k, sum > 0 ? (Math.max(0, w) / sum) * of : 0]);
 }
-/** The usual chance under each brick of each power-up (bomb and flame 17.6%, speed 12.9%, boot and glove 2.9%, shield, curse, laptop, decoy and trip wire 1.2%) */
+/** The usual chance under each brick of each power-up (bomb and flame 17.3%, speed 12.7%, boot and glove 2.9%, shield, curse, laptop, decoy, trip wire and bubble 1.2%) */
 export const ITEM_CHANCE: [ItemKind, number][] = itemMix(ITEM_WEIGHT, ITEM_SHARE);
 export const SHIELD_TICKS = 30 * TICK_HZ; // a shield that is not used wears off after 30 s
 export const SHIELD_GRACE_TICKS = 30; // after a shield takes a blast, blasts do no harm for 0.5 s: long enough for that blast to clear
@@ -949,6 +967,10 @@ export const DECOY_COUNT = 2; // two of them (the owner's ask)
 export const DECOY_REACH = 6; // they appear on the free tiles nearest the robot, at most this many steps away
 export const POOF_TICKS = 24; // a decoy appearing or popped is a puff of smoke for 0.4 s
 export const MAX_WIRES = 3; // trip wires a robot can hold at once (each power-up is one more)
+// ---- the bubble (the owner's design, 12 December 2026: 6 s, a random way, over all blocks, protected, no bombs)
+export const BUBBLE_TICKS = 6 * TICK_HZ; // it pops after 6 s
+export const BUBBLE_ROOM = 5; // it lands where it has at least this many tiles of open floor to walk on (counting the one it lands on)
+export const BUBBLE_SPEED = 2 / TICK_HZ; // it drifts 2 tiles a second (a robot starts at 2.55), so 12 tiles in all, bouncing off the outer wall
 export const WIRE_REACH = 0.3; // a robot on the wire's tile sets it off once it is this close to the string, which runs across the tile's middle
 
 /**
@@ -1211,6 +1233,12 @@ export function createWorld(cfg: WorldConfig): World {
     slipDir: 0,
     skid: false,
     wires: 0,
+    bubbleTicks: 0,
+    bubbleVx: 0,
+    bubbleVy: 0,
+    bubblePop: -1,
+    popX: 0,
+    popY: 0,
   }));
 
   const world: World = {
@@ -1490,7 +1518,7 @@ function runTrain(world: World): void {
   const r = world.rails[tr.line];
   const [back, front] = trainSpan(world, tr, t);
   for (const p of world.players) {
-    if (!p.alive || wonRound(world, p)) continue;
+    if (!p.alive || p.bubbleTicks > 0 || wonRound(world, p)) continue; // (a robot in a bubble floats over it)
     const along = r.dir === 'h' ? p.x : p.y;
     const on = Math.round(r.dir === 'h' ? p.y : p.x) === r.at;
     if (on && along > back - TRAIN_NOSE && along < front + TRAIN_NOSE) knockOut(world, p, 'train', -1);
@@ -1690,7 +1718,7 @@ function fallBlocks(world: World): void {
     }
     const under: Player[] = [];
     for (const p of world.players) {
-      if (!p.alive) continue;
+      if (!p.alive || p.bubbleTicks > 0) continue; // (a robot in a bubble floats over the block)
       const px = Math.round(p.x);
       const py = Math.round(p.y);
       if (px === cx && py === cy && wonRound(world, p)) {
@@ -1759,7 +1787,7 @@ function freeForBomb(world: World, cx: number, cy: number, players = true): bool
   if (bombAt(world, cx, cy)) return false;
   if (players) {
     for (const p of world.players) {
-      if (p.alive && Math.round(p.x) === cx && Math.round(p.y) === cy) return false;
+      if (p.alive && !p.bubbleTicks && Math.round(p.x) === cx && Math.round(p.y) === cy) return false; // (a robot in a bubble floats over it)
     }
   }
   return true;
@@ -2335,6 +2363,7 @@ function applyItem(p: Player, kind: ItemKind): void {
   else if (kind === 'laptop') p.laptop = true; // (one at a time: a second one is just picked up)
   else if (kind === 'wire') p.wires = Math.min(MAX_WIRES, p.wires + 1);
   else if (kind === 'decoy') return; // (makeDecoys, from step: it needs the world)
+  else if (kind === 'bubble') return; // (startBubble, from step: likewise)
   else if (kind === 'torch') p.torchTicks = TORCH_TICKS; // a second one only starts the 15 s again
   else p.speed = Math.min(MAX_SPEED_ITEMS, p.speed + 1);
 }
@@ -2417,7 +2446,7 @@ function checkWires(world: World): void {
     let on = false;
     let by = -1;
     for (const p of world.players) {
-      if (!p.alive || Math.round(p.x) !== o.cx || Math.round(p.y) !== o.cy) continue;
+      if (!p.alive || p.bubbleTicks > 0 || Math.round(p.x) !== o.cx || Math.round(p.y) !== o.cy) continue; // (a bubble floats over a wire)
       on = true;
       const off = o.dir === 'h' ? Math.abs(p.y - o.cy) : Math.abs(p.x - o.cx);
       if (by < 0 && off <= WIRE_REACH) by = p.id;
@@ -2480,6 +2509,8 @@ function makeDecoys(world: World, p: Player): void {
       slip: 0,
       skid: false,
       wires: 0,
+      bubbleTicks: 0,
+      bubblePop: -1,
       prevA: true,
       prevB: true,
       mirror: k === 1,
@@ -2518,7 +2549,7 @@ function moveDecoys(world: World, inputs: (PlayerInput | undefined)[]): void {
     d.graceTicks = o.graceTicks;
     d.safeTicks = o.safeTicks;
     d.laptop = o.laptop;
-    const want: Dir = world.over || o.flying > 0 ? 0 : inputs[o.id]?.dir ?? 0;
+    const want: Dir = world.over || o.flying > 0 || o.bubbleTicks > 0 ? 0 : inputs[o.id]?.dir ?? 0;
     const asked: Dir = d.mirror ? BACK[want] : want;
     if (asked !== d.askDir) {
       d.askDir = asked;
@@ -2568,6 +2599,140 @@ export function headingTo(x: number, y: number, tx: number, ty: number, none: nu
     }
   }
   return best;
+}
+
+/**
+ * A robot picked up the bubble (the owner's design, 12 December 2026): it is in a see-through bubble at once,
+ * floating off a random way (any angle, not just along the lanes) for BUBBLE_TICKS. A bomb it was carrying is
+ * set down where it stands, and a plane it was flying comes home. The way is a hash of the tick, the robot and
+ * the round's seeds, so every copy of an online round floats it the same way.
+ */
+function startBubble(world: World, p: Player): void {
+  if (p.carrying) {
+    const b = world.bombs.find((o) => o.id === p.carrying);
+    if (b && b.state === 'held') {
+      b.state = 'ground';
+      b.heldBy = -1;
+      b.cx = Math.round(p.x);
+      b.cy = Math.round(p.y);
+      b.x = b.cx;
+      b.y = b.cy;
+    }
+    p.carrying = 0;
+  }
+  if (p.flying > 0) endFlight(world, p);
+  let t = (Math.imul(world.tick + 1, 0x9e3779b1) ^ Math.imul(p.id + 1, 0x85ebca6b) ^ world.trainSeed ^ (world.beltSeed << 7)) >>> 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  const heading = ((t ^ (t >>> 14)) >>> 0) % TURN_STEPS;
+  const [vx, vy] = PLANE_STEP[heading];
+  p.bubbleTicks = BUBBLE_TICKS;
+  p.bubbleVx = (vx * BUBBLE_SPEED) / PLANE_SPEED;
+  p.bubbleVy = (vy * BUBBLE_SPEED) / PLANE_SPEED;
+  p.moving = false;
+  p.slip = 0;
+  p.skid = false;
+}
+
+/**
+ * One tick in a bubble: it drifts on its way over every block, brick, bomb and blast, bouncing off the outer
+ * wall (it stays over the arena, tile centres 1 to w-2 and 1 to h-2). When its time is up the bubble pops.
+ */
+function floatBubble(world: World, p: Player): void {
+  p.moving = false;
+  p.skid = false;
+  p.slip = 0;
+  let x = p.x + p.bubbleVx;
+  let y = p.y + p.bubbleVy;
+  const lo = 1;
+  const hiX = world.w - 2;
+  const hiY = world.h - 2;
+  if (x < lo) { x = 2 * lo - x; p.bubbleVx = -p.bubbleVx; }
+  else if (x > hiX) { x = 2 * hiX - x; p.bubbleVx = -p.bubbleVx; }
+  if (y < lo) { y = 2 * lo - y; p.bubbleVy = -p.bubbleVy; }
+  else if (y > hiY) { y = 2 * hiY - y; p.bubbleVy = -p.bubbleVy; }
+  p.x = x;
+  p.y = y;
+  if (p.bubbleVx) p.facing = p.bubbleVx > 0 ? 4 : 3;
+  if (--p.bubbleTicks <= 0) popBubble(world, p);
+}
+
+/**
+ * The bubble pops: the robot lands on the open floor nearest where it was floating (no block, bomb, blast,
+ * falling block or trip wire there), right on the tile's centre. A tile shut in by bricks in a pocket smaller
+ * than BUBBLE_ROOM is passed over for one with room round it (a robot dropped into a pocket of two tiles could
+ * not bomb its way out without blasting itself). If there is none, the nearest open floor; if none at all, the
+ * nearest floor.
+ */
+function popBubble(world: World, p: Player): void {
+  p.bubbleTicks = 0;
+  p.bubbleVx = 0;
+  p.bubbleVy = 0;
+  p.bubblePop = world.tick;
+  p.popX = p.x;
+  p.popY = p.y;
+  const from = { x: Math.min(world.w - 2, Math.max(1, Math.round(p.x))), y: Math.min(world.h - 2, Math.max(1, Math.round(p.y))) };
+  const open = (cx: number, cy: number): boolean =>
+    tileAt(world, cx, cy) === FLOOR &&
+    !bombAt(world, cx, cy) &&
+    !wireAt(world, cx, cy) &&
+    !world.flames.some((f) => f.cx === cx && f.cy === cy) &&
+    !world.falling.some((f) => f.cx === cx && f.cy === cy);
+  const land =
+    nearestTile(world, from, (cx, cy) => open(cx, cy) && roomAround(world, cx, cy) >= BUBBLE_ROOM) ??
+    nearestTile(world, from, open) ??
+    nearestTile(world, from, (cx, cy) => tileAt(world, cx, cy) === FLOOR) ??
+    from;
+  p.x = land.x;
+  p.y = land.y;
+  p.moving = false;
+  p.mvx = 0;
+  p.mvy = 0;
+  p.askTicks = 0;
+  world.events.push({ type: 'pop', player: p.id, x: p.popX, y: p.popY });
+}
+
+/** How many floor tiles with no bomb on them can be walked to from (cx, cy), itself included, counting up to BUBBLE_ROOM. */
+function roomAround(world: World, cx: number, cy: number): number {
+  const seen = new Set<number>([cy * world.w + cx]);
+  const todo = [cy * world.w + cx];
+  while (todo.length && seen.size < BUBBLE_ROOM) {
+    const k = todo.pop()!;
+    const x = k % world.w;
+    const y = (k - x) / world.w;
+    for (let d = 1; d <= 4; d++) {
+      const nx = x + DX[d];
+      const ny = y + DY[d];
+      const nk = ny * world.w + nx;
+      if (seen.has(nk) || tileAt(world, nx, ny) !== FLOOR || bombAt(world, nx, ny)) continue;
+      seen.add(nk);
+      todo.push(nk);
+    }
+  }
+  return seen.size;
+}
+
+/** The tile nearest `from`, in steps over the arena's inside (through anything), for which `ok` holds; ties go by step order. */
+function nearestTile(world: World, from: { x: number; y: number }, ok: (cx: number, cy: number) => boolean): { x: number; y: number } | null {
+  const seen = new Set<number>([from.y * world.w + from.x]);
+  let ring = [from];
+  while (ring.length) {
+    for (const t of ring) if (ok(t.x, t.y)) return t;
+    const next: { x: number; y: number }[] = [];
+    for (const t of ring) {
+      for (let d = 1; d <= 4; d++) {
+        const nx = t.x + DX[d];
+        const ny = t.y + DY[d];
+        if (nx < 1 || ny < 1 || nx > world.w - 2 || ny > world.h - 2) continue;
+        const k = ny * world.w + nx;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        next.push({ x: nx, y: ny });
+      }
+    }
+    ring = next;
+  }
+  return null;
 }
 
 /** The flight is over: the plane is gone, and the laptop is used up (B lifts bombs again, with the glove). */
@@ -2740,7 +2905,7 @@ function hordeCanWalk(world: World, cx: number, cy: number): boolean {
 /** The robots the horde goes after: standing and not turned (decoys too: the horde cannot tell either). */
 function hordeTargets(world: World): { x: number; y: number }[] {
   const out: { x: number; y: number }[] = [];
-  for (const p of world.players) if (p.alive && !p.zombie && !wonRound(world, p)) out.push(p);
+  for (const p of world.players) if (p.alive && !p.zombie && !p.bubbleTicks && !wonRound(world, p)) out.push(p); // (out of reach in a bubble)
   for (const d of world.decoys) if (d.popped < 0) out.push(d);
   return out;
 }
@@ -2858,7 +3023,7 @@ function hordeTouches(world: World): void {
   if (!biters.length) return;
   const near = (a: { x: number; y: number }, b: { x: number; y: number }): boolean => Math.abs(a.x - b.x) < HORDE_TOUCH && Math.abs(a.y - b.y) < HORDE_TOUCH;
   for (const p of world.players) {
-    if (!p.alive || p.zombie || p.safeTicks > 0 || wonRound(world, p)) continue;
+    if (!p.alive || p.zombie || p.safeTicks > 0 || p.bubbleTicks > 0 || wonRound(world, p)) continue;
     const z = biters.find((b) => near(b, p));
     if (z) knockOut(world, p, 'bite', z.by);
   }
@@ -2883,6 +3048,7 @@ function trainHitsHorde(world: World, hits: (x: number, y: number) => boolean): 
  * wall once its knocked-out animation has played, at the point of the wall nearest where it fell.
  */
 function knockOut(world: World, p: Player, cause: KnockCause, by: number): void {
+  if (p.bubbleTicks > 0) return; // (nothing reaches a robot in a bubble: each cause leaves it out before this too)
   if (p.flying) endFlight(world, p); // (its plane goes too; bombs already falling still land)
   if (world.itemDrop && !p.zombie) dropKit(world, p);
   for (const d of world.decoys) if (d.id === p.id && d.popped < 0) popDecoy(world, d); // (its decoys go with it)
@@ -3018,6 +3184,8 @@ function bringBack(world: World, p: Player, x: number, y: number): void {
     slipDir: 0,
     skid: false,
     wires: 0,
+    bubbleTicks: 0,
+    bubblePop: -1,
   } satisfies Partial<Player>);
 }
 
@@ -3309,6 +3477,13 @@ export function step(world: World, inputs: (PlayerInput | undefined)[]): void {
     if (p.torchTicks > 0) p.torchTicks--;
     if (p.throwWait > 0) p.throwWait--;
     const inp = inputs[p.id];
+    if (p.bubbleTicks > 0) {
+      // in a bubble: it floats on by itself, and the buttons do nothing (held ones count once let go after it pops)
+      floatBubble(world, p);
+      p.prevA = !!inp?.a;
+      p.prevB = !!inp?.b;
+      continue;
+    }
     if (p.flying > 0) {
       // at its laptop: the direction and buttons fly the plane, and the robot stays where it is (a belt under it
       // carries it along)
@@ -3379,7 +3554,7 @@ export function step(world: World, inputs: (PlayerInput | undefined)[]): void {
   // players against flames and items
   const comebacks: [Player, number, number, number][] = []; // angels coming back: the angel, where, and whose place
   for (const p of world.players) {
-    if (!p.alive) continue;
+    if (!p.alive || p.bubbleTicks > 0) continue; // (in a bubble: over the blasts and the power-ups alike)
     const cx = Math.round(p.x);
     const cy = Math.round(p.y);
     // (a teammate's blast does no harm with friendly fire off)
@@ -3408,6 +3583,7 @@ export function step(world: World, inputs: (PlayerInput | undefined)[]): void {
       applyItem(p, kind);
       world.events.push({ type: 'pickup', player: p.id, kind });
       if (kind === 'decoy') makeDecoys(world, p);
+      if (kind === 'bubble') startBubble(world, p);
     }
   }
   // any blast pops a decoy (whoever's it is), and so does a block that has landed on it

@@ -185,20 +185,23 @@ The first tuning had the pilots let go whenever the rules' own sums put the riva
 
 ## `item-rarity.ts`: how many of each power-up is in an arena?
 
-Builds 20,000 arenas with the real `createWorld` and counts what the bricks hide. It turns the chances in `ITEM_CHANCE` (the usual 60% of bricks, `ITEM_SHARE`, shared out by `ITEM_WEIGHT`) into what a player meets. Recorded on 19 November 2026 (10 November 2026 before every chance was raised by a quarter: an arena then hid about 38):
+Builds 20,000 arenas with the real `createWorld` and counts what the bricks hide. It turns the chances in `ITEM_CHANCE` (the usual 60% of bricks, `ITEM_SHARE`, shared out by `ITEM_WEIGHT`) into what a player meets. Recorded again on 12 December 2026, with the bubble (first on 19 November 2026, when the first eight kinds hid 14.5 bombs, 14.5 flames, 10.6 speeds and 2.5 boots and gloves an arena; 10 November 2026 before every chance was raised by a quarter: an arena then hid about 38):
 
 | Power-up | Chance under each brick | Average in an arena | Arenas with at least one | Arenas with two or more |
 |---|---|---|---|---|
-| Bomb | 18.4% | 14.5 | 100% | 100% |
-| Flame | 18.4% | 14.5 | 100% | 100% |
-| Speed | 13.5% | 10.6 | 100% | 100% |
-| Boot | 3.1% | 2.5 | 100% | 70% |
-| Glove | 3.1% | 2.5 | 100% | 70% |
-| Shield | 1.2% | 1.0 | 62% | 25% |
-| Curse | 1.2% | 1.0 | 61% | 25% |
-| Laptop | 1.2% | 1.3 | 100% | 25% |
+| Bomb | 17.3% | 14.0 | 100% | 100% |
+| Flame | 17.3% | 14.0 | 100% | 100% |
+| Speed | 12.7% | 10.2 | 100% | 100% |
+| Boot | 2.9% | 2.4 | 100% | 68% |
+| Glove | 2.9% | 2.4 | 100% | 69% |
+| Shield | 1.2% | 0.9 | 60% | 24% |
+| Curse | 1.2% | 0.9 | 61% | 24% |
+| Laptop | 1.2% | 1.3 | 100% | 24% |
+| Decoy | 1.2% | 1.3 | 100% | 24% |
+| Trip wire | 1.2% | 1.3 | 100% | 23% |
+| Bubble | 1.2% | 0.9 | 61% | 24% |
 
-An arena has about 79 bricks, and about 48 hide something. This counts what is hidden, not what gets picked up: blasts destroy power-ups lying in the open, and some bricks are never broken.
+An arena has about 81 bricks, and about 50 hide something. This counts what is hidden, not what gets picked up: blasts destroy power-ups lying in the open, and some bricks are never broken.
 
 ## `zombie-matches.ts`: how long do the CPU players last against the horde?
 

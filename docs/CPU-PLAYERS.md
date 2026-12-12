@@ -192,6 +192,15 @@ The decoy and the trip wire (26 November 2026; see [GAME-RULES.md](GAME-RULES.md
 - **Trapped, somewhere clear for now** (`breathing`, `BREATHE`, every map). With no way to anywhere clear for good, and no kick or throw out, they now take a way to somewhere clear of every blast due in the next second, and think again from there, before giving up (`trapped`). Found on ice: a Normal between its two bombs, the blocks closing in, slid on into one of them; the tile beside it was clear for over a second, until its other bomb went off, by which time it could have moved on.
 - CPU players string wires that only a person will walk into; to each other they are walls. How much a trip wire left behind a Hard catches people has to be played.
 
+## Bubbles
+
+The bubble (12 December 2026; see [GAME-RULES.md](GAME-RULES.md), Bubble):
+
+- **They walk to one like a lesser power-up** (`itemWorth`: 1, or 1.2 for the levels without kit sense; a bomb or a flame is 3).
+- **In a bubble they press nothing** (`botInput`) and forget their plan; once it pops they think afresh where they land.
+- **A rival in a bubble is left out** (`inView`, and the guards that look at every rival): nothing can reach it, so they do not chase it, aim at it or try to shut it in, and they do not count it as standing in a kicked bomb's way (`standing`), since the bomb slides on under it.
+- The landing rules keep them out of pockets: a Normal on its own was dropped into a pocket of two tiles shut in by bricks and waited there until a falling block came (it cannot bomb its way out of a pocket that small without blasting itself), so the rules now land a robot only where it has 5 tiles of floor to walk to (`BUBBLE_ROOM`).
+
 ## As angels
 
 Out of lives with Angels on, a CPU player is an angel on the wall (`angelInput` in bot.ts). It picks the robot nearest to it, goes round the wall to the closest place in line with that robot that a throw can reach (2 to 6 tiles in: over its column from the top or bottom, or by its row from a side), holds A for exactly that distance and lets go. It aims where the robot is, not where it is going. Between throws it rests, by level (`ANGEL_REST`): Beginner 150 ticks, Normal 70, Hard 25. Its own robot's knockout makes it forget its plan, so a robot coming back after a lost life starts thinking afresh.
@@ -257,6 +266,8 @@ A round has no end of its own: the timer runs 1 minute 30, the blocks take 50 se
 | Beginner | 0.0% | 15.4% | 55.0% | 2.9% | 2.5% | 24.2% | 2 of 60 | 0 of 60 | 144 s |
 | Normal | 0.0% | 31.3% | 38.8% | 2.1% | 3.3% | 24.6% | 1 of 60 | 0 of 60 | 156 s |
 | Hard | 0.0% | 20.4% | 53.3% | 0.0% | 1.7% | 23.8% | 2 of 60 | 1 of 60 | 149 s |
+
+(12 December 2026, with the bubble in about six arenas in ten: every row within noise of the table, blasted itself still 0 everywhere; Beginner 13.8% shut in, 50.8% caught, 25.0% won; Normal 30.4%, 43.8%, 24.6%; Hard 21.7%, 51.7%, 24.2%, 2 of 60 not decided. The solo, versus, alone and duel runs likewise: no CPU player blasted itself, and none walked into a trip wire.)
 
 (28 November 2026, with **overtime** (the middle closing ring by ring, 30 s apart, once the blocks stop) and **Beginner pressing in the square** too. Rounds left going 2 minutes after the blocks stop: Beginner 0 of 60 (it was 56 the run before), Normal 0, Hard 1 (6). Beginners now win their rounds and go out to each other's blasts and squeezes (15.4% shut in by a rival, was 0.4%), the price of pressing. The run before, 26 November 2026, is in the note below.)
 

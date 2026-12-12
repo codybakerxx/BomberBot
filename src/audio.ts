@@ -341,6 +341,24 @@ const sounds = {
     }
     hiss({ kind: 'bandpass', from: 800, to: 3200, q: 1.2, dur: 0.35, vol: 0.1, attack: 0.08 });
   },
+  /** into a bubble: a round, rising bloop with a shimmer, and a few little bubbles after it */
+  bubble: (): void => {
+    const p = vary(0.04);
+    voice({ type: 'sine', from: 240 * p, to: 720 * p, dur: 0.26, vol: 0.24, attack: 0.02, wobble: [14, 30] });
+    voice({ type: 'sine', from: 480 * p, to: 1440 * p, dur: 0.2, vol: 0.06, attack: 0.02 });
+    for (const [f, at] of [
+      [880, 0.2],
+      [1175, 0.28],
+      [1568, 0.35],
+    ] as const) voice({ type: 'sine', from: f * p, to: f * 1.6 * p, dur: 0.07, vol: 0.07, at });
+  },
+  /** a bubble popping: a sharp little pop, a splash of spray, and a drop to the floor */
+  pop: (): void => {
+    const p = vary(0.08);
+    voice({ type: 'sine', from: 1300 * p, to: 380 * p, dur: 0.06, vol: 0.26 });
+    hiss({ kind: 'highpass', from: 2600, to: 6000, dur: 0.12, vol: 0.12 });
+    voice({ type: 'triangle', from: 220 * p, to: 110 * p, dur: 0.09, vol: 0.14, at: 0.16 });
+  },
   /** a decoy popped: a soft pop and a puff of smoke */
   poof: (): void => {
     const p = vary(0.08);

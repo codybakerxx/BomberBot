@@ -883,7 +883,7 @@ export function dangerMap(world: World, viewer: Player | null, notice: number, e
       (occ[o.path[i][1]] ??= []).push(o.path[i][0], to + 1);
     }
   }
-  const standing = world.players.filter((p) => p.alive && !p.moving && p !== viewer);
+  const standing = world.players.filter((p) => p.alive && !p.moving && !p.bubbleTicks && p !== viewer); // (one in a bubble floats over a bomb's way)
   if (standing.length) {
     const memo = memoOf(world);
     const who = viewer?.id ?? -1;
@@ -1492,6 +1492,7 @@ function itemWorth(p: Player, kind: ItemKind, spec: LevelSpec): number {
     if (kind === 'laptop') return p.laptop ? 0.1 : 3.5;
     if (kind === 'wire') return p.wires >= MAX_WIRES ? 0 : p.wires ? 0.6 : 2;
     if (kind === 'decoy') return 1.6;
+    if (kind === 'bubble') return 1;
   }
   if (kind === 'shield') return p.shieldTicks > 10 * TICK_HZ ? 0.5 : 3.4;
   if (kind === 'kick') return p.canKick ? 0.2 : 2;
@@ -1499,6 +1500,7 @@ function itemWorth(p: Player, kind: ItemKind, spec: LevelSpec): number {
   if (kind === 'laptop') return p.laptop ? 0.1 : 2.2;
   if (kind === 'wire') return p.wires >= MAX_WIRES ? 0 : 1.4;
   if (kind === 'decoy') return 1.4;
+  if (kind === 'bubble') return 1.2;
   if (kind === 'speed') return 2.6;
   return 3;
 }
@@ -1563,6 +1565,13 @@ export function botInput(world: World, bot: Bot): PlayerInput {
     bot.path = [];
     bot.script = [];
     return me.angel ? angelInput(world, bot, me) : NONE;
+  }
+  if (me.bubbleTicks > 0) {
+    // floating in a bubble: nothing it does counts until it pops, somewhere else (it plans afresh on landing)
+    bot.path = [];
+    bot.script = [];
+    bot.doing = 'idle';
+    return NONE;
   }
   if (me.flying > 0) bot.script = []; // (flying its plane: nothing planned on foot applies)
   // On ice a kick or a throw takes longer to carry out (turning back slides first), so the world has longer to
@@ -1844,7 +1853,7 @@ function kickShot(c: Ctx): PlayerInput | null {
   const sx = S % world.w;
   const sy = (S - sx) / world.w;
   // (on Blackout only the rivals it can see: elsewhere every robot, as before)
-  const enemies = (world.dark ? inView(world, bot) : world.players).filter((p) => p.alive && p.id !== me.id && !(me.zombie && p.zombie) && !allies(me, p));
+  const enemies = (world.dark ? inView(world, bot) : world.players).filter((p) => p.alive && !p.bubbleTicks && p.id !== me.id && !(me.zombie && p.zombie) && !allies(me, p));
   for (const d of shuffled(bot.rng)) {
     const b = groundBombAt(world, sx + DX[d], sy + DY[d]);
     if (!b || b.slide || !enemyAlong(c, enemies, sx + DX[d], sy + DY[d], d)) continue;
@@ -1969,7 +1978,7 @@ function runShot(c: Ctx): PlayerInput | null {
   if ((bot.avoid.get(S) ?? 0) > world.tick) return null;
   const what = [{ cx: sx, cy: sy, range: me.fire, fuse: FUSE_TICKS }];
   for (const e of world.dark ? inView(world, bot) : world.players) {
-    if (!e.alive || e.id === me.id || allies(me, e) || (me.zombie && e.zombie)) continue;
+    if (!e.alive || e.bubbleTicks > 0 || e.id === me.id || allies(me, e) || (me.zombie && e.zombie)) continue;
     if (Math.abs(Math.round(e.x) - sx) + Math.abs(Math.round(e.y) - sy) > me.fire + 3) continue;
     if (!boxedIn(c, e, what, S)) continue;
     const keep = bot.path;
@@ -2225,7 +2234,9 @@ function pilot(c: Ctx): PlayerInput {
  * robot (it is its owner's copy, with its id), so a CPU player cannot tell them apart and goes after decoys too.
  */
 function inView(world: World, bot?: Bot): Player[] {
-  const all = world.decoys.length ? [...world.players, ...world.decoys.filter((d) => d.popped < 0)] : world.players;
+  let all = world.decoys.length ? [...world.players, ...world.decoys.filter((d) => d.popped < 0)] : world.players;
+  // (a rival floating in a bubble is out of reach until it pops: nothing to chase, trap or aim at)
+  if (all.some((p) => p.bubbleTicks > 0)) all = all.filter((p) => !p.bubbleTicks || p.id === bot?.id);
   if (!world.dark || !bot) return all;
   // Blackout (the owner's pick, 27 November 2026: CPU players blind like you): a rival is seen only while it is
   // lit (a flash, a flashlight's reach, a bomb's or a blast's glow: sim.ts `isLit`); one seen in the last
@@ -2671,7 +2682,7 @@ function placeBomb(c: Ctx, horde = true): PlayerInput | null {
     const blocked = walls.slice();
     blocked[S] = 1;
     for (const e of world.players) {
-      if (!e.alive || e.id === me.id || allies(me, e) || e.carrying || e.activeBombs >= e.bombsMax) continue;
+      if (!e.alive || e.bubbleTicks > 0 || e.id === me.id || allies(me, e) || e.carrying || e.activeBombs >= e.bombsMax) continue;
       const ex = Math.round(e.x);
       const ey = Math.round(e.y);
       if (Math.abs(ex - sx) + Math.abs(ey - sy) > spec.guard) continue;

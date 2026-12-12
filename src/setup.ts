@@ -144,6 +144,7 @@ export const ITEM_NAMES: [ItemKind, string, string][] = [
   ['laptop', 'Laptop', 'B flies a plane: steer it, A drops its bomb'],
   ['decoy', 'Decoy', 'Two copies of you copy your moves for 15 s'],
   ['wire', 'Trip wire', 'B strings it between two blocks: walking into it blasts the lane'],
+  ['bubble', 'Bubble', 'Float over everything for 6 s: safe, but no bombs'],
 ];
 /** Every kind with a block in Custom power-ups: the usual mix, then the flashlight. */
 export const CUSTOM_KINDS: ItemKind[] = [...ITEM_CHANCE.map(([k]) => k), 'torch'];
@@ -654,8 +655,8 @@ export function defaultSetup(myColor: string): MatchSetup {
     startSpeed: 0,
     itemShare: ITEM_SHARE_DEFAULT,
     itemsOn: false,
-    items: { bomb: ITEM_NORMAL, fire: ITEM_NORMAL, speed: ITEM_NORMAL, kick: ITEM_NORMAL, grab: ITEM_NORMAL, shield: ITEM_NORMAL, curse: ITEM_NORMAL, laptop: ITEM_NORMAL, decoy: ITEM_NORMAL, wire: ITEM_NORMAL, torch: ITEM_NORMAL }, // (the flashlight: Blackout's own, in Custom power-ups since 28 November 2026)
-    itemOn: { bomb: true, fire: true, speed: true, kick: true, grab: true, shield: true, curse: true, laptop: true, decoy: true, wire: true, torch: true },
+    items: { bomb: ITEM_NORMAL, fire: ITEM_NORMAL, speed: ITEM_NORMAL, kick: ITEM_NORMAL, grab: ITEM_NORMAL, shield: ITEM_NORMAL, curse: ITEM_NORMAL, laptop: ITEM_NORMAL, decoy: ITEM_NORMAL, wire: ITEM_NORMAL, torch: ITEM_NORMAL, bubble: ITEM_NORMAL }, // (the flashlight: Blackout's own, in Custom power-ups since 28 November 2026)
+    itemOn: { bomb: true, fire: true, speed: true, kick: true, grab: true, shield: true, curse: true, laptop: true, decoy: true, wire: true, torch: true, bubble: true },
     lives: 1,
     afterlife: 'watch', // watching is the standard: Post-Mortem Behavior off (the owner's call)
     postMortem: false,
@@ -1110,6 +1111,8 @@ export const SOUND_NAMES: [string, string][] = [
   ['breach', 'Wall breaking open'],
   ['groan', 'Zombie coming in'],
   ['splat', 'Zombie blasted'],
+  ['bubble', 'Bubble'],
+  ['pop', 'Bubble popping'],
 ];
 
 /**
@@ -1118,7 +1121,7 @@ export const SOUND_NAMES: [string, string][] = [
  */
 export const SOUND_GROUPS: [string, string[]][] = [
   ['Bombs', ['place', 'explode', 'kick', 'lift']],
-  ['Power-ups', ['pickup', 'shield', 'curse']],
+  ['Power-ups', ['pickup', 'shield', 'curse', 'bubble', 'pop']],
   ['Falling blocks', ['hurry', 'block']],
   ['Knockouts and wins', ['death', 'win', 'slam', 'firework']],
   ['Trains and TNT', ['bell', 'train', 'tnt']],

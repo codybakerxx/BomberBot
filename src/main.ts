@@ -140,6 +140,7 @@ let laptopTipShown = false;
 let decoyTipShown = false;
 let torchTipShown = false;
 let wireTipShown = false;
+let bubbleTipShown = false;
 const playTip = $('playTip');
 /** The bubbles over the robots: what each said in the quick chat (quick.ts) */
 const bubbles = createBubbles($('bubbles'), (i) => colorById(world.players[i]?.colorId ?? 'gold').glow);
@@ -793,7 +794,7 @@ function touchHints(): void {
   const me = w.players[myIdx()];
   // (holding a trip wire, standing between two solid blocks: B strings it, whatever else it would do)
   const wire = !!me && me.wires > 0 && !me.carrying && !!wireSpot(w, Math.round(me.x), Math.round(me.y));
-  const key = !me || !me.alive ? '' : me.flying > 0 ? `fly${me.planeBombs}` : wire ? 'wire' : me.laptop ? 'laptop' : '';
+  const key = !me || !me.alive || me.bubbleTicks > 0 ? '' : me.flying > 0 ? `fly${me.planeBombs}` : wire ? 'wire' : me.laptop ? 'laptop' : '';
   if (key === hintKey) return;
   hintKey = key;
   const a = $('btnA');
@@ -932,7 +933,8 @@ function soundOf(e: GameEvent): void {
   else if (e.type === 'alarm') sfx.alarm();
   else if (e.type === 'reverse') sfx.reverse();
   else if (e.type === 'flash') sfx.flash();
-  else if (e.type === 'pickup') e.kind === 'curse' ? sfx.curse() : sfx.pickup();
+  else if (e.type === 'pickup') e.kind === 'curse' ? sfx.curse() : e.kind === 'bubble' ? sfx.bubble() : sfx.pickup();
+  else if (e.type === 'pop') sfx.pop();
   else if (e.type === 'shield') sfx.shield();
   else if (e.type === 'kick' || e.type === 'throw') sfx.kick();
   else if (e.type === 'lift' || e.type === 'land' || e.type === 'bounce') sfx.lift(); // (a bomb bouncing off a wall on ice: Lift and land's clunk)
@@ -1025,12 +1027,14 @@ function advance(inputs: (PlayerInput | undefined)[]): void {
     ['torch', 'flashlight! It lights 3 tiles round you for 15 s'],
     ['decoy', 'decoy! Two copies of you copy your moves for 15 s'],
     ['wire', 'trip wire! Between two blocks, B strings it. Walk into it and the lane blows'],
+    ['bubble', 'bubble! You float over everything for 6 s: safe, but no bombs'],
   ] as const) {
-    if (kind === 'decoy' ? decoyTipShown : kind === 'torch' ? torchTipShown : wireTipShown) continue;
+    if (kind === 'decoy' ? decoyTipShown : kind === 'torch' ? torchTipShown : kind === 'bubble' ? bubbleTipShown : wireTipShown) continue;
     const got = world.events.find((e) => e.type === 'pickup' && e.kind === kind && (net ? e.player === mi : human(e.player)));
     if (got && got.type === 'pickup') {
       if (kind === 'decoy') decoyTipShown = true;
       else if (kind === 'torch') torchTipShown = true;
+      else if (kind === 'bubble') bubbleTipShown = true;
       else wireTipShown = true;
       showTip(`${couch() ? `${nameOf(got.player)}: a` : 'A'} ${tip}`);
     }
@@ -2412,7 +2416,7 @@ function onRound(w: World, s: Seat[], score: Score, fresh: boolean): void {
     redrawStatic();
     return;
   }
-  if (fresh && roundNo <= 1) angelTipShown = laptopTipShown = decoyTipShown = wireTipShown = torchTipShown = hordeTipShown = false; // a new match
+  if (fresh && roundNo <= 1) angelTipShown = laptopTipShown = decoyTipShown = wireTipShown = torchTipShown = bubbleTipShown = hordeTipShown = false; // a new match
   blastedBy = -1;
   hurried = -1;
   overShown = false;

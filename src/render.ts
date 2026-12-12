@@ -840,6 +840,7 @@ export const ITEM_COLOR: Record<ItemKind, string> = {
   laptop: '#6f86ff',
   decoy: '#ff9ad5',
   wire: '#d6ad6e',
+  bubble: '#6ff2d6',
 };
 /** A power-up lying on the floor is this share of a tile across (it was 0.92; made 10% smaller). */
 const ITEM_SIZE = 0.83;
@@ -1016,6 +1017,23 @@ export function drawItemIcon(ctx: Ctx, kind: ItemKind, cx: number, cy: number, r
     }
     ctx.closePath();
     ctx.fill();
+  } else if (kind === 'bubble') {
+    // a bubble: a round outline with a curved shine at its top left, and two little bubbles rising beside it
+    ctx.lineWidth = r * 0.15;
+    ctx.beginPath();
+    ctx.arc(-r * 0.1, r * 0.08, r * 0.66, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = r * 0.14;
+    ctx.beginPath();
+    ctx.arc(-r * 0.1, r * 0.08, r * 0.42, Math.PI * 1.08, Math.PI * 1.42);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(r * 0.66, -r * 0.58, r * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = r * 0.09;
+    ctx.beginPath();
+    ctx.arc(r * 0.78, -r * 0.08, r * 0.1, 0, Math.PI * 2);
+    ctx.stroke();
   } else if (kind === 'torch') {
     // a flashlight, lens up and to the right, with three rays of light
     ctx.rotate(-Math.PI / 4);
@@ -1855,8 +1873,8 @@ export function drawDynamic(ctx: Ctx, world: World, T: number, time: number, foc
     if (dir) drawWire(ctx, world, { cx, cy, dir, owner: me.id, armed: false, at: 0 }, T, time, 0.3 + 0.12 * Math.sin(time * 5));
   }
 
-  // the tile you count as standing on
-  if (me && me.alive) {
+  // the tile you count as standing on (not while floating over it in a bubble)
+  if (me && me.alive && !me.bubbleTicks) {
     const g = colorById(me.colorId).glow;
     const m = T * 0.05;
     ctx.save();
@@ -1906,7 +1924,8 @@ export function drawDynamic(ctx: Ctx, world: World, T: number, time: number, foc
     }
     if ('born' in p && 'dead' in p) drawWalker(ctx, world, p as Walker, T, time);
     else if ('popped' in p) drawDecoy(ctx, world, p as Decoy, T, time, celebrate, crowned);
-    else drawPlayer(ctx, world, p as Player, T, time, celebrate, crowned);
+    else if ((p as Player).alive && (p as Player).bubbleTicks > 0) continue; // (floating in a bubble: drawn over everything, below)
+    else drawPlayer(ctx, world, dropping(world, p as Player), T, time, celebrate, crowned);
   }
   // decoys appearing and popping: puffs of smoke
   for (const d of world.decoys) {
@@ -1949,11 +1968,125 @@ export function drawDynamic(ctx: Ctx, world: World, T: number, time: number, foc
     ctx.restore();
   }
 
+  // robots floating in bubbles, over every block, bomb and blast, and bubbles popping
+  drawBubbles(ctx, world, T, time, celebrate, crowned);
+
   // Blackout: the dark over everything but what is lit (the planes fly over it, so their pilots can steer)
   if (world.dark) drawDark(ctx, world, T, time);
 
   // the laptops' planes, and the bombs falling from them, highest of all
   drawSkies(ctx, world, T, time);
+}
+
+/** How high a robot floats in its bubble, in tiles, and how long (ticks) it takes to drop to the floor once it pops. */
+const BUBBLE_LIFT = 0.3;
+const BUBBLE_DROP = 10;
+/** How long (ticks) a bubble's pop is drawn for: a ring of foam spreading out and a spray of drops. */
+const BUBBLE_POP = 18;
+/** In the last this many ticks of a bubble it wobbles more and more, and blinks: about to pop. */
+const BUBBLE_WOBBLE = 90;
+
+/**
+ * A robot whose bubble has just popped, as it is drawn: dropping from where the bubble was to the tile it
+ * landed on (the rules put it there at once). Any other robot as it is.
+ */
+function dropping(world: World, p: Player): Player {
+  const k = p.bubblePop >= 0 ? (world.tick - p.bubblePop) / BUBBLE_DROP : 1;
+  if (k >= 1 || k < 0 || !p.alive) return p;
+  const e = k * k; // falling: slow at first
+  return { ...p, x: p.popX + (p.x - p.popX) * e, y: p.popY - BUBBLE_LIFT + (p.y - p.popY + BUBBLE_LIFT) * e, moving: false };
+}
+
+/**
+ * The bubble power-up (the owner's design, 12 December 2026). A robot in a bubble: its shadow on the floor, the
+ * robot a little above it, bobbing, and round it a see-through bubble with a rainbow sheen and a shine, which
+ * wobbles and blinks in its last 1.5 seconds. Then the pop: a ring of foam and drops flying off.
+ */
+function drawBubbles(ctx: Ctx, world: World, T: number, time: number, celebrate?: Celebration, crowned: (id: number) => boolean = NO_CROWN): void {
+  for (const p of world.players) {
+    if (p.alive && p.bubbleTicks > 0) {
+      const bob = Math.sin(time * 2.6 + p.id) * 0.05;
+      const lift = BUBBLE_LIFT + bob;
+      const cx = (p.x + 0.5) * T;
+      // the shadow stays on the floor, smaller and fainter the higher it floats
+      ctx.fillStyle = `rgba(0,0,0,${0.28 - bob})`;
+      ctx.beginPath();
+      ctx.ellipse(cx, (p.y + 1) * T - T * 0.08, T * (0.36 - bob), T * 0.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      drawPlayer(ctx, world, { ...p, y: p.y - lift, moving: false }, T, time, celebrate, crowned);
+      const cy = (p.y - lift + 0.5) * T + T * 0.46 + ROBOT.midY * T;
+      const r = (-ROBOT.top / 2 + 0.13) * T;
+      const end = Math.max(0, 1 - p.bubbleTicks / BUBBLE_WOBBLE); // 0 until its last 1.5 s, then up to 1
+      const wob = 0.025 + 0.09 * end;
+      const sx = 1 + wob * Math.sin(time * (5 + 9 * end));
+      const sy = 1 - wob * Math.sin(time * (5 + 9 * end) + 0.6);
+      const fade = end > 0 && p.bubbleTicks % 12 < 4 ? 0.55 : 1;
+      drawBubble(ctx, cx, cy, r, sx, sy, time, fade);
+    }
+    const k = p.bubblePop >= 0 ? (world.tick - p.bubblePop) / BUBBLE_POP : 1;
+    if (k >= 0 && k < 1) drawBubblePop(ctx, p, T, k);
+  }
+}
+
+/** One bubble, radius `r` centred on (cx, cy), stretched `sx` and `sy`: clear in the middle, tinted towards its rim. */
+function drawBubble(ctx: Ctx, cx: number, cy: number, r: number, sx: number, sy: number, time: number, alpha: number): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(cx, cy);
+  ctx.scale(sx, sy);
+  const body = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r);
+  body.addColorStop(0, 'rgba(200,245,255,0.04)');
+  body.addColorStop(0.75, 'rgba(160,230,255,0.12)');
+  body.addColorStop(1, 'rgba(190,250,240,0.34)');
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  // the rim: a soap film's colours, turning slowly
+  const a = time * 0.8;
+  const rim = ctx.createLinearGradient(Math.cos(a) * r, Math.sin(a) * r, -Math.cos(a) * r, -Math.sin(a) * r);
+  rim.addColorStop(0, 'rgba(120,255,220,0.85)');
+  rim.addColorStop(0.35, 'rgba(150,190,255,0.8)');
+  rim.addColorStop(0.65, 'rgba(255,170,230,0.8)');
+  rim.addColorStop(1, 'rgba(255,240,160,0.85)');
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = Math.max(1.5, r * 0.07);
+  ctx.stroke();
+  // the shine: a curve at the top left and a small spot below it
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1.5, r * 0.09);
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.74, Math.PI * 1.08, Math.PI * 1.4);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.beginPath();
+  ctx.arc(-r * 0.62, -r * 0.08, r * 0.06, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** A bubble popping where it was (`popX`, `popY`), `k` of the way through (0 to 1): a ring spreading and fading, and drops flying out. */
+function drawBubblePop(ctx: Ctx, p: Player, T: number, k: number): void {
+  const cx = (p.popX + 0.5) * T;
+  const cy = (p.popY - BUBBLE_LIFT + 0.5) * T + T * 0.46 + ROBOT.midY * T;
+  const r = (-ROBOT.top / 2 + 0.13) * T;
+  ctx.save();
+  ctx.globalAlpha = 1 - k;
+  ctx.strokeStyle = 'rgba(200,250,255,0.9)';
+  ctx.lineWidth = Math.max(1, r * 0.08 * (1 - k));
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * (1 + 0.5 * k), 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(220,250,255,0.9)';
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + p.id;
+    const d = r * (1 + 0.9 * k);
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d + k * k * T * 0.4, Math.max(1, T * 0.045 * (1 - k)), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 /**
@@ -2951,7 +3084,8 @@ function drawPlayer(ctx: Ctx, world: World, p: Player, T: number, time: number, 
   if (p.alive) {
     if (p.team >= 0 && !p.zombie) drawTeamRing(ctx, p, x, y, T);
     const won = world.players[celebrate?.player ?? -1];
-    if (celebrate && won && (won === p || allies(won, p))) {
+    // (a robot drawn raised in its bubble, or dropping from it, is a copy of it: the same id; a decoy is not it)
+    if (celebrate && won && (won === p || (won.id === p.id && !('mirror' in p)) || allies(won, p))) {
       // the winner: their victory dance (in a teams match, everyone on the winning side still standing)
       const f = danceFrame(celebrate.dance ?? 'party', celebrate.t);
       drawRobot(ctx, x + f.dx * T, y, T, col, f.facing, f.walk, f.moving, { ...f.pose, crown: crowned(p.id) });

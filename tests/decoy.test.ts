@@ -62,9 +62,9 @@ const flameOn = (w: World, x: number, y: number): boolean => w.flames.some((f) =
 // ---------------------------------------------------------------- the two new kinds
 
 assert.deepEqual(
-  ITEM_CHANCE.slice(-2).map(([k]) => k),
+  ITEM_CHANCE.slice(-3, -1).map(([k]) => k),
   ['decoy', 'wire'],
-  'added at the end of the list',
+  'added at the end of the list (the bubble came after them)',
 );
 assert.ok(ITEM_NAMES.some(([k, n]) => k === 'decoy' && n === 'Decoy'));
 assert.ok(ITEM_NAMES.some(([k, n]) => k === 'wire' && n === 'Trip wire'));

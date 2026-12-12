@@ -14,6 +14,7 @@ import './rail.test';
 import './ice.test';
 import './factory.test';
 import './decoy.test';
+import './bubble.test';
 import './hail.test';
 import './dark.test';
 import './horde.test';
