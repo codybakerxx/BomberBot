@@ -134,7 +134,7 @@ const bubbled = (w: World): void => {
   assert.equal(Math.abs(q.x - 2) + Math.abs(q.y - 2), 1);
 }
 
-// the nearest open path tile, whatever is round it (the owner's ask, 12 December 2026): even a pocket shut in by bricks
+// a pocket shut in by bricks, too small to bomb out of, is skipped (the owner's pick, 12 December 2026)
 {
   const w = arena(1);
   const q = w.players[0];
@@ -143,10 +143,13 @@ const bubbled = (w: World): void => {
   for (const [x, y] of [[5, 2], [5, 4], [4, 3], [6, 3]]) w.tiles[y * w.w + x] = SOFT;
   Object.assign(q, { x: 5, y: 3, bubbleVx: 0, bubbleVy: 0, bubbleTicks: 1 });
   run(w, none);
-  assert.deepEqual([q.x, q.y], [5, 3], 'into the pocket: it is the nearest open tile');
+  assert.ok(!(q.x === 5 && q.y === 3), 'not into the pocket');
+  assert.equal(w.tiles[q.y * w.w + q.x], FLOOR);
+  assert.equal(Math.abs(q.x - 5) + Math.abs(q.y - 3), 2, 'just outside it');
 }
 
-// nearest in a straight line from where the bubble was, not from the tile it was over
+// nearest in a straight line from where the bubble was, not from the tile it was over (every open tile here a
+// pocket of one, so the nearest open tile)
 {
   const w = arena(1);
   const q = w.players[0];

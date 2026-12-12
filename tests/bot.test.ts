@@ -292,13 +292,7 @@ for (const level of BOT_LEVELS) {
       }
     }
     const where = density === 0 ? 'open arena' : 'bricks';
-    // (A bubble lands its robot on the nearest open tile, the owner's ask, 12 December 2026, and that can be
-    // a pocket of floor shut in by bricks too small to bomb out of without blasting itself: with this seed,
-    // Normal among the bricks is dropped into two tiles. There it waits, as it should, and a block may get it.)
-    if (pocket && !p.alive) {
-      assert.equal(cause, 'block', `${level}, ${where}: dropped in a pocket by a bubble, caught by a block, not its own bomb`);
-      continue;
-    }
+    assert.ok(!pocket, `${level}, ${where}: a bubble did not drop it into a pocket shut in by bricks`);
     // (Beginner only steps aside from the block that is falling, and looks under a second ahead when it
     // picks where to stand clear of its own bomb, so it can back into a pocket the ring then closes: that is
     // part of being easy. With a 2-minute timer that happened in this open arena; with the 7 by 5 kept open

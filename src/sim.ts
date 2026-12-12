@@ -1011,6 +1011,7 @@ export const POOF_TICKS = 24; // a decoy appearing or popped is a puff of smoke 
 export const MAX_WIRES = 3; // trip wires a robot can hold at once (each power-up is one more)
 // ---- the bubble (the owner's design, 12 December 2026: 6 s, a random way, over all blocks, protected, no bombs)
 export const BUBBLE_TICKS = 6 * TICK_HZ; // it pops after 6 s
+export const BUBBLE_ROOM = 5; // it lands where it has at least this many tiles of open floor to walk on, counting its own (the owner's ask, 12 December 2026: skip pockets)
 export const BUBBLE_SPEED = 2 / TICK_HZ; // it drifts 2 tiles a second (a robot starts at 2.55), so 12 tiles in all, bouncing off the outer wall
 export const WIRE_REACH = 0.3; // a robot on the wire's tile sets it off once it is this close to the string, which runs across the tile's middle
 
@@ -2824,9 +2825,11 @@ function floatBubble(world: World, p: Player): void {
 /**
  * The bubble pops: the robot lands on the open path tile nearest where the bubble was, measured in a straight
  * line from the bubble's own place (the owner's ask, 12 December 2026: "the nearest open path tile"), right on
- * the tile's centre. Open: floor, with no bomb, blast, falling block or trip wire on it. Two the same distance
- * away: the one higher up, then the one further left (the same on every page). If no tile is open, the nearest
- * floor; if there is none at all, where it was.
+ * the tile's centre. Open: floor, with no bomb, blast, falling block or trip wire on it. A pocket shut in by
+ * bricks with fewer than BUBBLE_ROOM tiles to walk on is passed over (his pick, the same day: "Skip pockets"; a
+ * robot dropped into two tiles could not bomb its way out without blasting itself). Two the same distance away:
+ * the one higher up, then the one further left (the same on every page). If every open tile is in a pocket, the
+ * nearest open tile; if none is open, the nearest floor; if there is none at all, where it was.
  */
 function popBubble(world: World, p: Player): void {
   p.bubbleTicks = 0;
@@ -2842,6 +2845,7 @@ function popBubble(world: World, p: Player): void {
     !world.flames.some((f) => f.cx === cx && f.cy === cy) &&
     !world.falling.some((f) => f.cx === cx && f.cy === cy);
   const land =
+    nearestTile(world, p.x, p.y, (cx, cy) => open(cx, cy) && roomAround(world, cx, cy) >= BUBBLE_ROOM) ??
     nearestTile(world, p.x, p.y, open) ??
     nearestTile(world, p.x, p.y, (cx, cy) => tileAt(world, cx, cy) === FLOOR) ?? {
       x: Math.min(world.w - 2, Math.max(1, Math.round(p.x))),
@@ -2854,6 +2858,26 @@ function popBubble(world: World, p: Player): void {
   p.mvy = 0;
   p.askTicks = 0;
   world.events.push({ type: 'pop', player: p.id, x: p.popX, y: p.popY });
+}
+
+/** How many floor tiles with no bomb on them can be walked to from (cx, cy), itself included, counting up to BUBBLE_ROOM. */
+function roomAround(world: World, cx: number, cy: number): number {
+  const seen = new Set<number>([cy * world.w + cx]);
+  const todo = [cy * world.w + cx];
+  while (todo.length && seen.size < BUBBLE_ROOM) {
+    const k = todo.pop()!;
+    const x = k % world.w;
+    const y = (k - x) / world.w;
+    for (let d = 1; d <= 4; d++) {
+      const nx = x + DX[d];
+      const ny = y + DY[d];
+      const nk = ny * world.w + nx;
+      if (seen.has(nk) || tileAt(world, nx, ny) !== FLOOR || bombAt(world, nx, ny)) continue;
+      seen.add(nk);
+      todo.push(nk);
+    }
+  }
+  return seen.size;
 }
 
 /** The tile inside the arena whose centre is nearest (x, y) in a straight line, for which `ok` holds; ties go to the one higher up, then further left. */
