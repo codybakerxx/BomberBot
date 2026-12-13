@@ -1,6 +1,7 @@
 /** The camera is a client of the game. No DOM, GL or clocks needed for these checks. */
 import assert from 'node:assert/strict';
 import { fallHeight, Follow, ink, opening, seesHead, Steering } from '../src/firstperson';
+import { HEAD_TOP, robotMesh } from '../src/robot3d';
 import { defaultPad } from '../src/bindings';
 import { aimOf, PadReader } from '../src/input';
 import { BACK, createWorld, DX, DY, FALL_TICKS, HARD, SOFT, step, type Dir, type PlayerInput } from '../src/sim';
@@ -10,6 +11,27 @@ import { defaultPrefs, readPrefs } from '../src/setup';
 const arena = () => createWorld({ seed: 3, players: [{ colorId: 'gold' }, { colorId: 'blue' }], softDensity: 0, roundTicks: 0 });
 const press = (dir: Dir, a = false, b = false): PlayerInput => ({ dir, a, b });
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-7, `${a} differs from ${b}`);
+
+// The dimensions seen by the depth buffer must match the sight line used by names and arrows.
+{
+  const { vertices, indices } = robotMesh();
+  const stride = 9;
+  const count = vertices.length / stride;
+  assert.ok(Number.isInteger(count) && count > 0 && count < 65536);
+  assert.ok(indices.length > 0 && indices.length % 3 === 0);
+  for (const index of indices) assert.ok(index < count);
+  assert.ok(vertices.every(Number.isFinite));
+  let foot = Infinity, helmet = -Infinity;
+  for (let i = 0; i < vertices.length; i += stride) {
+    const [x, y, z, nx, ny, nz, material, joint] = vertices.subarray(i, i + stride);
+    near(Math.hypot(nx, ny, nz), 1);
+    assert.ok(Math.hypot(x, y) * HEAD_TOP / 1000 < 0.5);
+    if (material === 4) helmet = Math.max(helmet, z * HEAD_TOP / 1000);
+    if (Math.abs(joint) === 3) foot = Math.min(foot, z);
+  }
+  assert.equal(foot, 0);
+  assert.ok(helmet > 1 && Math.abs(helmet - HEAD_TOP) < 0.001);
+}
 
 {
   const d = defaultPrefs();

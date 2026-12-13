@@ -78,8 +78,10 @@ def local(browser, arena, size, grown):
 
 
 def controls(browser):
-    """A real pad gesture, the two action buttons and the temporary camera changes."""
+    """A quarter-turn pad gesture, the two action buttons and the temporary camera changes."""
     page = phone(browser)
+    # These gestures test Tank turns. The other matches still exercise the default control style.
+    page.add_init_script("if (!localStorage.prefs) localStorage.prefs=JSON.stringify({fpStyle:'tank'});")
     page.goto(PAGE)
     page.tap("#titleLocal")
     page.tap("#pgMatch")
@@ -169,15 +171,22 @@ def chains(browser, scale):
       Object.assign(w.players[0], {x:5,y:5});
       const gl = eyes.getContext('webgl'), draw = gl.drawArrays.bind(gl);
       let calls=0, peak=0, maxCalls=0, frames=0, elapsed=0, runs=0, last=0, start=w.tick;
+      const ext=gl.getExtension('ANGLE_instanced_arrays');
+      let modelCalls=0, maxModelCalls=0;
+      if (ext) {
+        const models=ext.drawElementsInstancedANGLE.bind(ext);
+        ext.drawElementsInstancedANGLE=(...args)=>{ modelCalls++; return models(...args); };
+      }
       gl.drawArrays = (...args) => { calls++; return draw(...args); };
       function loop(t) {
         if (eyes.hidden || w.tick-start > 1200) return fail(Error('Chain test stalled or left WebGL'));
         if (last) { frames++; elapsed+=t-last; maxCalls=Math.max(maxCalls,calls); }
-        calls=0;
+        maxModelCalls=Math.max(maxModelCalls,modelCalls);
+        modelCalls=calls=0;
         peak=Math.max(peak,w.flames.length);
         last=w.flames.length ? t : 0;
         if (w.tick-start>30 && !w.flames.length && !w.bombs.length) {
-          if (++runs>6) return done({fps:Math.round(10000*frames/elapsed)/10,frames,peak,maxCalls,
+          if (++runs>6) return done({fps:Math.round(10000*frames/elapsed)/10,frames,peak,maxCalls,maxModelCalls,
             pixels:[eyes.width,eyes.height],error:gl.getError()});
           for (const x of [3,7,11]) for (const y of [3,7,11]) {
             const owner=w.bombs.length%w.players.length;
@@ -190,6 +199,7 @@ def chains(browser, scale):
       requestAnimationFrame(loop);
     })""")
     print("chain reactions", scale, result, flush=True)
+    assert result["maxModelCalls"] <= 1
     assert result["peak"] >= 60 and result["frames"] > 0 and 0 < result["maxCalls"] <= 3 and result["error"] == 0
     page.context.close()
 

@@ -14,11 +14,11 @@ import {
   softVariant, groundKey, type BotColor,
 } from './render';
 import type { MapId, Prefs } from './setup';
+import { HEAD_TOP, RobotModels } from './robot3d';
 
 const CARDINAL: Dir[] = [1, 4, 2, 3];
 const QUARTER = Math.PI / 2;
 const FOLLOW_SECONDS = 0.024;
-const HEAD_TOP = 1.16;
 const FLOAT = 2.7;
 /** How quickly the camera catches up with a turn, at Turn speed 100% (a quarter turn looks done in about 0.15 s). */
 const TURN_EASE = 0.045;
@@ -710,6 +710,8 @@ function program(gl: WebGLRenderingContext): WebGLProgram {
     gl.attachShader(p, shader);
     gl.deleteShader(shader);
   }
+  // Both programs share the first three attribute slots. RobotModels returns them to the arena.
+  ['pos','uv','tint'].forEach((name,i) => gl.bindAttribLocation(p,i,name));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'WebGL unavailable');
   gl.useProgram(p);
@@ -726,34 +728,6 @@ function program(gl: WebGLRenderingContext): WebGLProgram {
   gl.enable(gl.DEPTH_TEST);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   return p;
-}
-
-/** A helmet with a dark wraparound visor, two luminous eyes and a stripe on the back. */
-function robot(b: Batch, x: number, y: number, z: number, facing: Dir, walk: number, c: BotColor, crown: boolean): void {
-  const dx = DX[facing], dy = DY[facing], body = ink(c.body), glow = ink(c.glow);
-  const black = 0x111723;
-  const part = (across: number, ahead: number, bottom: number, width: number, depth: number, height: number, col: number) =>
-    b.box(x - dy * across + dx * ahead, y + dx * across + dy * ahead, z + bottom, dx ? depth : width, dx ? width : depth, height, col);
-  for (const side of [-1,1]) {
-    const step = 0.11 * side * Math.sin(walk);
-    part(side * 0.118, step, 0, 0.2, 0.26, 0.29, black);
-    part(side * 0.118, step + 0.03, 0.04, 0.21, 0.29, 0.114, body);
-    part(side * 0.281, -step, 0.32, 0.12, 0.22, 0.32, ink(c.dark));
-    part(side * 0.281, -step, 0.55, 0.15, 0.24, 0.13, body);
-  }
-  part(0, 0, 0.245, 0.35, 0.25, 0.52, black);
-  part(0, 0, 0.38, 0.42, 0.32, 0.3, body);
-  part(0, 0.17, 0.51, 0.12, 0.03, 0.07, glow);
-  part(0, 0, 0.72, 0.55, 0.48, 0.39, body);
-  part(0, 0, 1.11, 0.45, 0.39, HEAD_TOP - 1.11, ink(c.light));
-  part(0, 0.21, 0.79, 0.51, 0.11, 0.235, black);
-  part(0, -0.244, 0.92, 0.25, 0.018, 0.04, glow);
-  for (const s of [-1,1]) {
-    part(s * 0.108, 0.27, 0.865, 0.09, 0.02, 0.096, glow);
-    part(s * 0.283, 0, 0.825, 0.065, 0.19, 0.17, black);
-    if (crown) part(s * 0.13, 0, 1.15, 0.06, 0.19, 0.14, 0xffce49);
-  }
-  if (crown) part(0, 0, 1.15, 0.35, 0.2, 0.08, 0xffb134);
 }
 
 function machinery(b: Batch, w: World): void {
@@ -834,6 +808,9 @@ export class FirstPerson {
   private map?: MapId;
   private ground?: number;
   private sheet!: HTMLCanvasElement;
+  private readonly arena: WebGLProgram;
+  private readonly models: RobotModels;
+  private fog = 0;
   private built: Batch;
   private live: Batch;
   private fx: Batch;
@@ -848,7 +825,8 @@ export class FirstPerson {
   private light: Light[] = [];
 
   constructor(private gl: WebGLRenderingContext) {
-    const p = program(gl);
+    const p = this.arena = program(gl);
+    this.models = new RobotModels(gl, TILES);
     this.attrs = ['pos', 'uv', 'tint'].map(n => gl.getAttribLocation(p, n));
     for (const i of this.attrs) gl.enableVertexAttribArray(i);
     for (const k of ['eye', 'axes', 'lens', 'mist', 'daylight']) this.loc[k] = gl.getUniformLocation(p, k);
@@ -900,7 +878,7 @@ export class FirstPerson {
       this.sheet = atlas(map);
       g.activeTexture(g.TEXTURE0);
       g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, this.sheet);
-      const fog = ink(SKY[map][1]);
+      const fog = this.fog = ink(SKY[map][1]);
       g.uniform3f(this.loc.mist, (fog >> 16) / 255, ((fog >> 8) & 255) / 255, (fog & 255) / 255);
       this.map = map;
       this.ground = undefined;
@@ -924,6 +902,8 @@ export class FirstPerson {
     machinery(this.live, w);
     this.objects(w, p, time, prefs, crown);
     this.draw(this.live);
+    this.models.draw(x, y, z, this.cos, this.sin, this.tilt, this.lens, width / height, this.fog, w.dark ? day : -1);
+    g.useProgram(this.arena);
     g.enable(g.BLEND);
     g.depthMask(false);
     this.draw(this.fx);
@@ -935,6 +915,15 @@ export class FirstPerson {
   private billboard(x: number, y: number, z: number, width: number, height: number, tile: number, color: number, alpha = 1, light = 1): void {
     const dx = this.cos * width, dy = this.sin * width;
     this.fx.face(x - dx / 2, y - dy / 2, z, dx, dy, height, tile, color, light, alpha);
+  }
+
+  /** Cull a sphere around the whole robot, including its crown, before adding it to the shared mesh. */
+  private robot(x: number, y: number, z: number, facing: Dir, walk: number | null, c: BotColor, crown: boolean, reach: number): void {
+    const dx = x - this.eye.x, dy = y - this.eye.y;
+    const ahead = dx * this.sin - dy * this.cos, across = dx * this.cos + dy * this.sin;
+    const depth = ahead * Math.cos(this.tilt) + (this.eye.z - z - 0.62) * Math.sin(this.tilt);
+    if (depth < -0.81 || Math.abs(across) * this.lens > depth + 0.81 * Math.hypot(1, this.lens)) return;
+    this.models.add(x, y, z, DX[facing || 2], DY[facing || 2], walk, ink(c.body), crown, reach);
   }
 
   private objects(w: World, p: Player, time: number, prefs: Prefs, crown: (i: number) => boolean): void {
@@ -977,11 +966,11 @@ export class FirstPerson {
       const z = angel ? 1.24 : r.bubbleTicks ? FLOAT : 0;
       const col = r.zombie ? hordeLook() : colorById(r.colorId);
       fx.flat(x, y, 0.023, 0.95, 0.72, SHADE, 0, 1, 0.85);
-      robot(b, x, y, z, r.facing, r.moving ? r.walk : 0, col, crown(r.id));
+      this.robot(x, y, z, r.facing, r.moving ? r.walk : null, col, crown(r.id), r.zombie ? 1.28 : r.carrying ? 2.55 : 0);
       if (r.bubbleTicks || r.shieldTicks || r.graceTicks || r.safeTicks || angel)
         this.billboard(x, y, z - 0.1, 1.28, 1.48, SHELL, r.bubbleTicks ? 0x6ff2d6 : 0xffffff);
     }
-    for (const z of w.horde) if (z.dead < 0) robot(b, z.x, z.y, 0, z.facing, z.walk, hordeLook(), false);
+    for (const z of w.horde) if (z.dead < 0) this.robot(z.x, z.y, 0, z.facing, z.walk, hordeLook(), false, 1.28);
     for (const group of [w.bombs, w.fakeBombs]) for (const bomb of group) {
       if (bomb.state === 'held' && bomb.heldBy === p.id) continue;
       const { x, y } = bomb;

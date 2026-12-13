@@ -237,6 +237,8 @@ The owner wants to try hiding and peeking above the blocks in the existing battl
 
 The first version turned like a tank and felt clunky to the owner (13 December 2026), so there are five control styles to try (View › Controls). Once he picks one, the others can go.
 
+First-person robot (approved 13 December 2026). The first-person robots use rounded black glass with a curved light bar, a faceted chest, segmented limbs and a lit strip on the soles, based on the owner's two new views and the existing overhead character. Keep the helmet at its original peeking height. The lobby and overhead game still use the approved sprites.
+
 On the phone, check how easy it is to find a way out after dropping a bomb, whether a peeking rival is easy to spot and the Smoothness line during a big chain. Browser tests on a computer cannot establish the feel or frame rate on an iPhone.
 
 ## Still open
