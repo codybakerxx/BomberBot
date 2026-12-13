@@ -2140,7 +2140,7 @@ const chat = createChat($('chatBtn'), $('chatPanel'), (text) => {
 // These rows belong to the player, even in a room where only the host edits the map and rules.
 /** What each first-person control style does, for its info pop-up (the order of FP_STYLE_IDS). */
 const STYLE_HELP: Record<(typeof FP_STYLE_IDS)[number], string> = {
-  follow: 'Press a direction and you walk that way at once. The camera swings round to follow. Drag the arena to look round.',
+  follow: 'Left and right turn on the spot, smoothly, for as long as you hold them. Up walks the way you look, down backs up. A diagonal walks and turns. Drag the arena to look round.',
   look: 'Drag the arena to look round. Up walks where you look, down backs up, left and right step sideways.',
   swipe: 'A long quick swipe turns a quarter turn: across the arena, or across the pad. Swipe the arena down to turn round. Up walks where you look, left and right step sideways.',
   map: 'Directions work as in top down: up is always north. The camera looks the way you face. Drag the arena to glance round.',

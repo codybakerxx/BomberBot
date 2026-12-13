@@ -4,7 +4,7 @@
  * Coordinates are the rules' x and y (south is positive y), with z up. One block is one tile high.
  */
 import {
-  BACK, DX, DY, HARD, SOFT, TNT, FALL_TICKS, FLY_TICKS_PER_TILE, FLAME_TICKS, DROP_TICKS,
+  AIM_STEPS, BACK, DX, DY, HARD, SOFT, TNT, FALL_TICKS, FLY_TICKS_PER_TILE, FLAME_TICKS, DROP_TICKS,
   TRAIN_CARS, TRAIN_COUPLING, BELT_WARN_TICKS, ANGEL_BOMBS, ANGEL_FIRE, TICK_HZ, TURN_STEPS,
   allies, angelAim, angelReach, perimeterAt, trainSpan, flashLight, redFlash, lights, isLit,
   type World, type Dir, type Player, type PlayerInput, type ItemKind, type Flame, type Light,
@@ -31,6 +31,9 @@ const GLIDE = 0.17;
  * marks, which felt choppy). It picks up speed over about RAMP seconds and, let go, coasts to a stop over about
  * COAST seconds, wherever that is: no snapping to a mark. */
 const SPIN_RATE = 3.2;
+/** Turn as you walk, read at a slant (a swipe, a stick or two keys): how far off straight counts as that way too
+ * (about 25°: a plain sideways swipe only turns, a clear diagonal walks and turns). */
+const SLANT = 0.42;
 const RAMP = 0.08;
 const COAST = 0.08;
 const SETTLE_AFTER = 0.45;
@@ -43,8 +46,8 @@ const LANE_SWITCH = 0.62;
 /**
  * The ways to steer in first person (Settings in the lobby's View, and the quick menu). The rules only ever see
  * the four map directions; these only decide which one your pad, keys or stick ask for.
- * - follow: a direction walks that way at once, relative to the camera; left and right held keep turning
- *   smoothly, and down turns round.
+ * - follow: left and right turn on the spot, smoothly, while held; up walks ahead, down backs up; a diagonal
+ *   does both.
  * - look: drag the arena (or the right stick) to look; the pad moves forward, back and sideways from there.
  * - swipe: as look, but a long quick swipe turns a quarter turn (on the arena or the pad), and a swipe down turns round.
  * - map: the pad's directions are the map's, exactly as top down; the camera looks the way the robot faces.
@@ -223,25 +226,22 @@ export class Steering {
         walk = dir === 1 ? this.facing : 0;
         break;
       case 'follow': {
-        // Left or right: walk the next lane that way at once while the camera keeps turning, held, past it to
-        // the next (and on round). Up walks ahead, down turns round. Let go and the camera coasts to a stop.
-        const t = dir === 4 ? 1 : dir === 3 ? -1 : 0;
-        const x = this.target / QUARTER;
-        this.turning = t;
-        if (fresh) {
-          if (t) this.base = t > 0 ? Math.ceil(x + 0.25) : Math.floor(x - 0.25);
-          else if (dir === 1) this.base = Math.round(x); // ahead: the lane nearest where you look
-          else if (dir === 2) {
-            this.base = Math.round(x) + 2;
-            this.target += 2 * QUARTER; // round from wherever you look, on the glide
-          }
-          this.walking = dir ? lane(this.base) : 0;
-        } else if (t && (x - this.base) * t > 0.5) {
-          // turned more than half way past the lane walked: the next one is walked
-          this.base += t;
-          this.walking = lane(this.base);
+        // The owner's design (13 December 2026): left and right turn on the spot, smoothly, for as long as they
+        // are held, and never walk; up walks the way you look and down backs up, still looking ahead. A diagonal
+        // (two keys, a stick or a swipe at a slant) walks and turns at once. Walking goes down the lane nearest
+        // where you look, so the robot stays on the grid.
+        let ahead = dir === 1 ? 1 : dir === 2 ? -1 : 0;
+        let side = dir === 4 ? 1 : dir === 3 ? -1 : 0;
+        if (dir && raw.aim !== undefined) {
+          const at = (raw.aim / AIM_STEPS) * 2 * Math.PI; // (screen ways: 0 right, a quarter down)
+          const fwd = -Math.sin(at), across = Math.cos(at);
+          ahead = fwd > SLANT ? 1 : fwd < -SLANT ? -1 : 0;
+          side = across > SLANT ? 1 : across < -SLANT ? -1 : 0;
         }
-        walk = this.walking;
+        this.turning = flipped ? -side : side;
+        const x = this.target / QUARTER;
+        if (Math.abs(x - this.base) > LANE_SWITCH) this.base = Math.round(x);
+        walk = ahead > 0 ? this.facing : ahead < 0 ? lane(this.base + 2) : 0;
         break;
       }
       default: // look, swipe: forward, back and sideways from the camera's lane

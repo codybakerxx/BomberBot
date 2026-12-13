@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { fallHeight, Follow, ink, opening, seesHead, Steering } from '../src/firstperson';
 import { defaultPad } from '../src/bindings';
-import { PadReader } from '../src/input';
+import { aimOf, PadReader } from '../src/input';
 import { BACK, createWorld, DX, DY, FALL_TICKS, HARD, SOFT, step, type Dir, type PlayerInput } from '../src/sim';
 import { packInput, unpackInput, worldHash } from '../src/net';
 import { defaultPrefs, readPrefs } from '../src/setup';
@@ -99,55 +99,62 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
   assert.deepEqual(s.read(press(4, true), p, 2), press(4, true));
 }
 
-// Turn as you walk: left or right walks that way at once; held, the camera turns smoothly and steadily (the
-// owner's asks, 13 December 2026: continuous, with no slowing at 45° marks), and the next lane is walked once it
-// has turned past half way to it. Let go, it coasts to a stop wherever that is.
+// Turn as you walk (the owner's design, 13 December 2026): left and right turn on the spot, smoothly and steadily
+// while held, and never walk; up walks the way you look, down backs up still looking ahead; a diagonal does both.
+// Let go of a turn and it coasts to a stop wherever it is.
 {
   const p = arena().players[0], s = new Steering();
   s.reset(1); // looking north
   s.angle(0);
-  assert.equal(s.read(press(1), p, 0).dir, 1);
   const deg = (a: number) => (a * 180) / Math.PI;
   let t = 0, walk = 0;
   const steps: number[] = [];
-  const hold = (dir: Dir, until: number) => {
+  const hold = (inp: PlayerInput, until: number) => {
     let prev = deg(s.angle(t));
     for (; t < until - 1e-9; ) {
       t += 1 / 60;
-      walk = s.read(press(dir), p, t).dir;
+      walk = s.read(inp, p, t).dir;
       const now = deg(s.angle(t));
       steps.push(now - prev);
       prev = now;
     }
     return prev;
   };
-  walk = s.read(press(4), p, 0).dir;
-  assert.equal(walk, 4); // right: east at once
-  assert.equal(s.facing, 4);
-  let a = hold(4, 0.3);
+  assert.equal(s.read(press(1), p, 0).dir, 1); // up: ahead
+  assert.equal(s.read(press(2), p, 0).dir, 2); // down: back, still looking north
+  assert.equal(s.facing, 1);
+  let a = hold(press(4), 0.3);
+  assert.equal(walk, 0); // right: turns, no step
   assert.ok(steps[0] > 0 && steps[0] < steps[steps.length - 1], 'eases into the turn');
   assert.ok(a > 20 && a < 90, `turning (${a}°)`);
-  assert.equal(walk, 4);
   steps.length = 0;
-  a = hold(4, 1.2);
+  a = hold(press(4), 1.2);
   const most = Math.max(...steps), least = Math.min(...steps);
   assert.ok(least > most * 0.97, `a steady turn, never slowing at a mark (${least} to ${most} a frame)`);
   assert.ok(a > 135, `still turning, held (${a}°)`);
-  assert.equal(walk, 2); // past 135°: south
+  assert.equal(walk, 0);
   // let go: it coasts a little further and stops there, not on any mark
   const before = a;
   steps.length = 0;
-  a = hold(0, 3);
-  assert.equal(walk, 0);
+  a = hold(press(0), 3);
   assert.ok(a > before && a < before + 25, `coasts to a stop (${before}° to ${a}°)`);
   assert.ok(steps.every((d, i) => i === 0 || d <= steps[i - 1] + 1e-9), 'slowing all the way');
   assert.ok(Math.abs(steps[steps.length - 1]) < 1e-6, 'and stopped');
-  // down: turn round from where you look, and walk the lane nearest that way
-  walk = s.read(press(2), p, t).dir;
-  const back = a + 180;
-  assert.equal(walk, CARDINAL_OF(back));
-  a = hold(2, 4.5);
-  assert.ok(Math.abs(a - back) < 0.5, `turned round (${a}°)`);
+  const ahead = CARDINAL_OF(a);
+  assert.equal(s.read(press(1), p, t).dir, ahead); // up: the lane nearest where you look
+  assert.equal(s.read(press(2), p, t).dir, BACK[ahead]); // down: backs up, no turning round
+  const still = deg(s.angle(t));
+  a = hold(press(2), t + 0.5);
+  assert.ok(Math.abs(a - still) < 1e-9, 'down does not turn');
+  // a slant (a swipe up and to the left, two keys, a stick) walks and turns at once
+  const look = deg(s.angle(t));
+  const upLeft = { ...press(1), aim: aimOf(-1, -1) };
+  a = hold(upLeft, t + 0.4);
+  assert.equal(walk, CARDINAL_OF(a));
+  assert.ok(a < look - 15, `turned left while walking (${look}° to ${a}°)`);
+  // a plain sideways swipe, a little off level, only turns
+  const flatRight = { ...press(4), aim: aimOf(1, -0.2) };
+  assert.equal(s.read(flatRight, p, t).dir, 0);
   // a faster Turn speed turns further in the same time
   const slow = new Steering(), quick = new Steering();
   for (const [st, sp] of [[slow, 100], [quick, 200]] as const) {
