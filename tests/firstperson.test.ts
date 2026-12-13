@@ -99,8 +99,9 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
   assert.deepEqual(s.read(press(4, true), p, 2), press(4, true));
 }
 
-// Turn as you walk: left or right walks that way at once; held, the camera keeps turning, slowing at each 45°
-// mark (the owner's ask, 13 December 2026), and the next lane is walked once it has turned past half way to it.
+// Turn as you walk: left or right walks that way at once; held, the camera turns smoothly and steadily (the
+// owner's asks, 13 December 2026: continuous, with no slowing at 45° marks), and the next lane is walked once it
+// has turned past half way to it. Let go, it coasts to a stop wherever that is.
 {
   const p = arena().players[0], s = new Steering();
   s.reset(1); // looking north
@@ -108,52 +109,45 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
   assert.equal(s.read(press(1), p, 0).dir, 1);
   const deg = (a: number) => (a * 180) / Math.PI;
   let t = 0, walk = 0;
+  const steps: number[] = [];
   const hold = (dir: Dir, until: number) => {
+    let prev = deg(s.angle(t));
     for (; t < until - 1e-9; ) {
       t += 1 / 60;
       walk = s.read(press(dir), p, t).dir;
-      s.angle(t);
+      const now = deg(s.angle(t));
+      steps.push(now - prev);
+      prev = now;
     }
-    return deg(s.angle(t));
+    return prev;
   };
   walk = s.read(press(4), p, 0).dir;
   assert.equal(walk, 4); // right: east at once
   assert.equal(s.facing, 4);
-  // a steady turn, slower at 45° than between the marks
-  const rate = (from: number) => {
-    const a = new Steering();
-    a.reset(1);
-    a.angle(0);
-    a.read(press(4), p, 0);
-    run(a, 0, 1 / 60);
-    let ang = deg(a.angle(1 / 60)), at = 1 / 60;
-    while (ang < from) { at += 1 / 60; a.read(press(4), p, at); ang = deg(a.angle(at)); }
-    at += 1 / 60;
-    a.read(press(4), p, at);
-    return deg(a.angle(at)) - ang;
-  };
-  assert.ok(rate(43) < rate(20) * 0.6, `slows at 45° (${rate(43)} against ${rate(20)} a frame)`);
-  assert.ok(rate(88) < rate(65) * 0.6, 'and again at 90°');
   let a = hold(4, 0.3);
+  assert.ok(steps[0] > 0 && steps[0] < steps[steps.length - 1], 'eases into the turn');
   assert.ok(a > 20 && a < 90, `turning (${a}°)`);
   assert.equal(walk, 4);
+  steps.length = 0;
   a = hold(4, 1.2);
+  const most = Math.max(...steps), least = Math.min(...steps);
+  assert.ok(least > most * 0.97, `a steady turn, never slowing at a mark (${least} to ${most} a frame)`);
   assert.ok(a > 135, `still turning, held (${a}°)`);
   assert.equal(walk, 2); // past 135°: south
-  // let go: it carries on into the 45° mark ahead and stops there, without swinging back
+  // let go: it coasts a little further and stops there, not on any mark
   const before = a;
+  steps.length = 0;
   a = hold(0, 3);
   assert.equal(walk, 0);
-  assert.ok(Math.abs(a / 45 - Math.round(a / 45)) < 0.01 && a >= before - 10, `rests on a 45° mark (${a}°)`);
-  // down: turn round and walk back the way you look from
-  const facing = Math.round(a / 90) * 90;
+  assert.ok(a > before && a < before + 25, `coasts to a stop (${before}° to ${a}°)`);
+  assert.ok(steps.every((d, i) => i === 0 || d <= steps[i - 1] + 1e-9), 'slowing all the way');
+  assert.ok(Math.abs(steps[steps.length - 1]) < 1e-6, 'and stopped');
+  // down: turn round from where you look, and walk the lane nearest that way
   walk = s.read(press(2), p, t).dir;
-  assert.equal(walk, CARDINAL_OF(facing + 180));
+  const back = a + 180;
+  assert.equal(walk, CARDINAL_OF(back));
   a = hold(2, 4.5);
-  assert.ok(Math.abs(a - (facing + 180)) < 0.5, `turned round (${a}°)`);
-  // left the other way
-  walk = s.read(press(3), p, t).dir;
-  assert.equal(walk, CARDINAL_OF(facing + 90));
+  assert.ok(Math.abs(a - back) < 0.5, `turned round (${a}°)`);
   // a faster Turn speed turns further in the same time
   const slow = new Steering(), quick = new Steering();
   for (const [st, sp] of [[slow, 100], [quick, 200]] as const) {

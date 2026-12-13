@@ -26,12 +26,13 @@ const TURN_EASE = 0.045;
 /** Turn as you walk: the camera glides round on a spring, easing in and out (the owner's ask, 13 December 2026:
  * it snapped into each direction). About this long to swing most of the way, at Turn speed 100%. */
 const GLIDE = 0.17;
-/** Turn as you walk, left or right held: the camera keeps turning, slowing at every eighth of a turn (the owner's
- * ask, 13 December 2026: "a continuous turn that slows down every 45 degrees"). Its top speed in radians a
- * second at Turn speed 100%, and how slow it gets at each 45° mark (a share of the top speed). */
-const SPIN_RATE = 4.6;
-const DETENT = 0.22;
-const EIGHTH = Math.PI / 4;
+/** Turn as you walk, left or right held: the camera turns smoothly and steadily for as long as it is held, in
+ * radians a second at Turn speed 100% (the owner's asks, 13 December 2026: continuous, and no slowing at 45°
+ * marks, which felt choppy). It picks up speed over about RAMP seconds and, let go, coasts to a stop over about
+ * COAST seconds, wherever that is: no snapping to a mark. */
+const SPIN_RATE = 3.2;
+const RAMP = 0.08;
+const COAST = 0.08;
 const SETTLE_AFTER = 0.45;
 const SETTLE_EASE = 0.12;
 /** A full stick, or a held key, turns this many radians a second at Turn speed 100%. */
@@ -42,8 +43,8 @@ const LANE_SWITCH = 0.62;
 /**
  * The ways to steer in first person (Settings in the lobby's View, and the quick menu). The rules only ever see
  * the four map directions; these only decide which one your pad, keys or stick ask for.
- * - follow: a direction walks that way at once, relative to the camera; left and right held keep turning, slowing
- *   at every 45°, and down turns round.
+ * - follow: a direction walks that way at once, relative to the camera; left and right held keep turning
+ *   smoothly, and down turns round.
  * - look: drag the arena (or the right stick) to look; the pad moves forward, back and sideways from there.
  * - swipe: as look, but a long quick swipe turns a quarter turn (on the arena or the pad), and a swipe down turns round.
  * - map: the pad's directions are the map's, exactly as top down; the camera looks the way the robot faces.
@@ -77,6 +78,8 @@ export class Steering {
   private muted: Dir = 0;
   /** turn as you walk: -1 turning left, 1 right, 0 not (left or right held) */
   private turning = 0;
+  /** turn as you walk: how fast the held turn is going (radians a second), easing up and coasting down */
+  private rate = 0;
   private last = -1;
   private lookedAt = -Infinity;
   /** the right stick, -1 to 1, read each frame */
@@ -86,7 +89,7 @@ export class Steering {
     this.base = CARDINAL.indexOf(direction || 2);
     this.target = this.shown = this.base * QUARTER;
     this.glance = 0;
-    this.held = this.walking = this.muted = this.spin = this.turning = 0;
+    this.held = this.walking = this.muted = this.spin = this.turning = this.rate = 0;
     this.lookedAt = -Infinity;
   }
 
@@ -132,6 +135,13 @@ export class Steering {
       this.lookedAt = time;
       return;
     }
+    if (this.style === 'follow') {
+      // a quarter turn from wherever you look (this style never snaps to a lane)
+      this.target += quarters * QUARTER;
+      this.base = Math.round(this.target / QUARTER);
+      this.held = 0;
+      return;
+    }
     this.base = Math.round(this.target / QUARTER) + quarters;
     this.target = this.base * QUARTER;
     this.glance = 0;
@@ -143,26 +153,21 @@ export class Steering {
     const dt = this.last < 0 ? 0 : Math.max(0, Math.min(0.1, time - this.last));
     this.last = time;
     if (this.stick) this.look(this.stick * LOOK_RATE * (speed / 100) * dt, time);
-    if (this.turning) {
-      // turn as you walk, held: a steady turn that eases off at each 45° mark and picks up again past it
-      const u = this.target / EIGHTH - Math.floor(this.target / EIGHTH);
-      this.spin = this.turning * SPIN_RATE * (speed / 100) * (DETENT + (1 - DETENT) * Math.sin(Math.PI * u));
-      const d = this.spin * dt;
+    if (this.style === 'follow') {
+      // turn as you walk: held, the turn eases up to a steady speed; let go, it coasts to a stop and stays there
+      const want = this.turning * SPIN_RATE * (speed / 100);
+      this.rate += (want - this.rate) * (1 - Math.exp(-dt / (this.turning ? RAMP : COAST)));
+      if (!this.turning && Math.abs(this.rate) < 1e-3) this.rate = 0;
+      const d = this.rate * dt;
       this.target += d;
       this.shown += d;
-      this.lookedAt = -Infinity;
     } else if (time - this.lookedAt > SETTLE_AFTER) {
       const k = 1 - Math.exp(-dt / SETTLE_EASE);
       if (this.glancing()) this.glance -= this.glance * k;
-      // turn as you walk rests on any 45° mark; the others on their lane
-      else this.target += ((this.style === 'follow' ? Math.round(this.target / EIGHTH) * EIGHTH : this.base * QUARTER) - this.target) * k;
+      else this.target += (this.base * QUARTER - this.target) * k;
     }
     const goal = this.target + this.glance;
-    if (this.style === 'follow' && this.turning) {
-      // the turn itself moved both: any gap left from before closes quickly, and the spring takes over from this
-      // speed when the turn is let go, so it carries on into its 45° mark with no jolt
-      this.shown = goal + (this.shown - goal) * Math.exp(-dt / 0.06);
-    } else if (this.style === 'follow') {
+    if (this.style === 'follow') {
       // a critically damped spring: starts gently, swings and settles with no overshoot, whatever the frame rate
       const w = 2 / (GLIDE * 100 / speed), x = w * dt;
       const fade = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
@@ -219,20 +224,16 @@ export class Steering {
         break;
       case 'follow': {
         // Left or right: walk the next lane that way at once while the camera keeps turning, held, past it to
-        // the next (and on round). Up walks ahead, down turns round. Let go and the camera settles on the
-        // 45° mark it is coming to.
+        // the next (and on round). Up walks ahead, down turns round. Let go and the camera coasts to a stop.
         const t = dir === 4 ? 1 : dir === 3 ? -1 : 0;
         const x = this.target / QUARTER;
-        if (this.turning && t !== this.turning) {
-          const at = this.target / EIGHTH;
-          this.target = (this.turning > 0 ? Math.ceil(at - 0.2) : Math.floor(at + 0.2)) * EIGHTH;
-        }
         this.turning = t;
         if (fresh) {
           if (t) this.base = t > 0 ? Math.ceil(x + 0.25) : Math.floor(x - 0.25);
+          else if (dir === 1) this.base = Math.round(x); // ahead: the lane nearest where you look
           else if (dir === 2) {
             this.base = Math.round(x) + 2;
-            this.target = this.base * QUARTER;
+            this.target += 2 * QUARTER; // round from wherever you look, on the glide
           }
           this.walking = dir ? lane(this.base) : 0;
         } else if (t && (x - this.base) * t > 0.5) {
