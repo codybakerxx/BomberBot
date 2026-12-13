@@ -91,7 +91,7 @@ The first version only had tank turns and felt clunky, so there are five to test
 
 | Style | Walking | Turning |
 |---|---|---|
-| Turn as you walk (default) | Every direction walks at once, relative to the camera: up ahead, right to your right, down back the way you came. | The camera swings round to the way you walk. Holding a direction keeps you on that lane. |
+| Turn as you walk (default) | Every direction walks at once, relative to the camera: up ahead, right to your right, down back the way you came. | The camera glides round to the way you walk, easing in and out, about a third of a second for a quarter turn at Turn speed 100% (the owner's ask, 13 December 2026: it snapped into each direction). Holding a direction keeps you on that lane. |
 | Drag to look | Up walks where you look, down backs up, left and right step sideways. | Drag the arena. Past half way to the next lane, forward becomes that lane. |
 | Swipe to turn | As Drag to look. | A long quick swipe across the arena, or across the swipe pad, turns a quarter turn. A swipe down the arena turns round. A swipe on the pad does not also step. |
 | Map directions | As in top down: up is always north. | The camera looks the way your robot faces. A drag only glances, then eases back. |

@@ -113,6 +113,36 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
   assert.equal(s.facing, 2);
 }
 
+// Turn as you walk: the camera glides round, starting gently and settling with no overshoot (the owner's ask).
+{
+  const p = arena().players[0], s = new Steering();
+  s.reset(1);
+  run(s, 0, 0.5);
+  s.read(press(4), p, 0.5); // walk east: the camera swings a quarter turn
+  const first = run(s, 0.5, 0.5 + 1 / 60);
+  assert.ok(first > 0 && first < 0.05, `a gentle start (${first})`);
+  let prev = first, most = first;
+  for (let t = 0.5 + 2 / 60; t < 2; t += 1 / 60) {
+    const a = s.angle(t);
+    assert.ok(a >= prev - 1e-9, 'never swings back');
+    most = Math.max(most, a);
+    prev = a;
+  }
+  assert.ok(most <= Math.PI / 2 + 1e-6, 'no overshoot');
+  assert.ok(Math.abs(prev - Math.PI / 2) < 1e-3, 'settles facing east');
+  const half = new Steering();
+  half.reset(1);
+  half.angle(0);
+  half.read(press(4), p, 0);
+  const at = run(half, 0, 0.25);
+  assert.ok(at > 0.6 && at < 1.4, `most of the way round after a quarter second (${at})`);
+  const fast = new Steering();
+  fast.reset(1);
+  fast.angle(0);
+  fast.read(press(4), p, 0);
+  assert.ok(run(fast, 0, 0.25, 200) > at, 'a faster Turn speed swings round sooner');
+}
+
 // Drag to look: a drag turns the camera at once; past half way to the next lane, forward is that lane.
 {
   const p = arena().players[0], s = new Steering();

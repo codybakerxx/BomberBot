@@ -23,6 +23,9 @@ const FLOAT = 2.7;
 /** How quickly the camera catches up with a turn, at Turn speed 100% (a quarter turn looks done in about 0.15 s). */
 const TURN_EASE = 0.045;
 /** After a drag or a stick lets go, how long before the camera eases back into the nearest lane, and how fast. */
+/** Turn as you walk: the camera glides round on a spring, easing in and out (the owner's ask, 13 December 2026:
+ * it snapped into each direction). About this long to swing most of the way, at Turn speed 100%. */
+const GLIDE = 0.17;
 const SETTLE_AFTER = 0.45;
 const SETTLE_EASE = 0.12;
 /** A full stick, or a held key, turns this many radians a second at Turn speed 100%. */
@@ -56,6 +59,8 @@ export class Steering {
   private glance = 0;
   /** the angle drawn */
   private shown = 0;
+  /** how fast the camera is turning (radians a second), for the gliding turn */
+  private spin = 0;
   /** the lane counted as straight ahead, in quarter turns (any whole number: it is never wrapped) */
   private base = 0;
   private held: Dir = 0;
@@ -72,7 +77,7 @@ export class Steering {
     this.base = CARDINAL.indexOf(direction || 2);
     this.target = this.shown = this.base * QUARTER;
     this.glance = 0;
-    this.held = this.walking = this.muted = 0;
+    this.held = this.walking = this.muted = this.spin = 0;
     this.lookedAt = -Infinity;
   }
 
@@ -135,7 +140,17 @@ export class Steering {
       else this.target += (this.base * QUARTER - this.target) * k;
     }
     const goal = this.target + this.glance;
-    this.shown += (goal - this.shown) * (1 - Math.exp(-dt / (TURN_EASE * 100 / speed)));
+    if (this.style === 'follow') {
+      // a critically damped spring: starts gently, swings and settles with no overshoot, whatever the frame rate
+      const w = 2 / (GLIDE * 100 / speed), x = w * dt;
+      const fade = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+      const off = this.shown - goal, push = (this.spin + w * off) * dt;
+      this.spin = (this.spin - w * push) * fade;
+      this.shown = goal + (off + push) * fade;
+    } else {
+      this.spin = 0;
+      this.shown += (goal - this.shown) * (1 - Math.exp(-dt / (TURN_EASE * 100 / speed)));
+    }
     return this.shown;
   }
 
