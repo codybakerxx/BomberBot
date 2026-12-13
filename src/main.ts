@@ -2150,8 +2150,7 @@ function viewOptions(inMatch: boolean): Opt {
   const change = (): void => {
     save('prefs', prefs);
     first?.steering.setStyle(prefs.fpStyle);
-    refreshView();
-    quick.refresh();
+    refreshPrefs(); // (the same settings show on Match, in the quick menu and in Settings › Controls)
   };
   const hint = (text: string | (() => string)): string | (() => string) | undefined => (inMatch ? undefined : text);
   const view = choice({
@@ -3143,6 +3142,15 @@ const controlOpts: Opt[] = [
     isDefault: () => prefs.padShow === defaultPrefs().padShow,
     reset: () => {
       prefs.padShow = defaultPrefs().padShow;
+      prefsChanged();
+    },
+  }),  // First person here too, where the owner looked for its eye height (13 December 2026); also on Match and in the quick menu
+  group('First person', '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c1-4 4-6.5 7-6.5s6 2.5 7 6.5"/><path d="M2 12h3M19 12h3"/>', [viewOptions(false)], {
+    isDefault: () => (['fpStyle', 'eyeHeight', 'fov', 'turnSpeed', 'miniMap', 'rivalArrows'] as const).every((k) => prefs[k] === defaultPrefs()[k]),
+    reset: () => {
+      const d = defaultPrefs();
+      Object.assign(prefs, { fpStyle: d.fpStyle, eyeHeight: d.eyeHeight, fov: d.fov, turnSpeed: d.turnSpeed, miniMap: d.miniMap, rivalArrows: d.rivalArrows });
+      first?.steering.setStyle(prefs.fpStyle);
       prefsChanged();
     },
   }),

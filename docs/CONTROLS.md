@@ -73,7 +73,7 @@ Keys in the menus: Tab moves between buttons, ← and → change the setting in 
 
 ## First person (test)
 
-On **Match**, under the map, use **View** to choose **First person (test)**. Hold the three bars during a round to switch back to **Top down**, change the control style or adjust the camera. A tap still opens the menu. The view is saved on this device. In an online room each person chooses independently. On one shared screen the camera follows P1, and the other controllers keep their usual directions.
+On **Match**, under the map, or in **Settings › Controls › First person**, use **View** to choose **First person (test)**. Its other settings (Controls, Eye height, Field of view, Turn speed, Mini-map, Rival arrows) show once it is picked. Hold the three bars during a round to switch back to **Top down**, change the control style or adjust the eye height and field of view. A tap still opens the menu. The view is saved on this device. In an online room each person chooses independently. On one shared screen the camera follows P1, and the other controllers keep their usual directions.
 
 | Setting | Range | Starts at |
 |---|---|---|
