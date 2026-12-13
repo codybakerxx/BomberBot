@@ -1160,8 +1160,14 @@ export const CAMERA = {
   turnSpeed: { min: 50, max: 200, normal: 100 },
 } as const;
 
+/** First person's ways to steer (firstperson.ts `FpStyle`), in the order the View settings list them. */
+export const FP_STYLE_IDS = ['follow', 'look', 'swipe', 'map', 'tank'] as const;
+export const FP_STYLE_NAMES = ['Turn as you walk', 'Drag to look', 'Swipe to turn', 'Map directions', 'Tank turns'];
+
 export interface Prefs {
   firstPerson: boolean;
+  /** how first person steers: one of FP_STYLE_IDS */
+  fpStyle: (typeof FP_STYLE_IDS)[number];
   eyeHeight: number;
   fov: number;
   turnSpeed: number;
@@ -1198,7 +1204,7 @@ export interface Prefs {
 
 export function defaultPrefs(): Prefs {
   return {
-    firstPerson: false, eyeHeight: CAMERA.eyeHeight.normal, fov: CAMERA.fov.normal,
+    firstPerson: false, fpStyle: 'follow', eyeHeight: CAMERA.eyeHeight.normal, fov: CAMERA.fov.normal,
     turnSpeed: CAMERA.turnSpeed.normal, miniMap: false, rivalArrows: true,
     soundOn: true, volume: 80, muted: [], sharpness: DEFAULT_SHARPNESS, ghosts: true, orangeFire: false, calm: false, padShow: 100, keys: defaultKeys(), padKeys: defaultPad(), rumble: true, planeInverse: true,
   };
@@ -1210,6 +1216,7 @@ export function readPrefs(raw: unknown): Prefs {
   const r = raw as Partial<Prefs>;
   return {
     firstPerson: r.firstPerson === true,
+    fpStyle: FP_STYLE_IDS.find((id) => id === r.fpStyle) ?? d.fpStyle,
     eyeHeight: clampInt(r.eyeHeight, CAMERA.eyeHeight.min, CAMERA.eyeHeight.max, d.eyeHeight),
     fov: clampInt(r.fov, CAMERA.fov.min, CAMERA.fov.max, d.fov),
     turnSpeed: clampInt(r.turnSpeed, CAMERA.turnSpeed.min, CAMERA.turnSpeed.max, d.turnSpeed),

@@ -81,6 +81,8 @@ export class PadReader {
   b = false;
   /** the stick or D-pad at any angle, for steering a plane (aimOf), or undefined */
   aim: number | undefined = undefined;
+  /** the right stick across, -1 to 1 (first person looks round with it) */
+  rx = 0;
   private latchA = false;
   private latchB = false;
   /** the controller's name, as the browser gives it */
@@ -96,6 +98,7 @@ export class PadReader {
     // the stick: the stronger way wins, and the way already held keeps going until it is clearly let go or overtaken
     const x = gp.axes[0] ?? 0;
     const y = gp.axes[1] ?? 0;
+    this.rx = gp.axes[2] ?? 0;
     const along = (d: Dir): number => (d === 1 ? -y : d === 2 ? y : d === 3 ? -x : d === 4 ? x : 0);
     const strongest: Dir = Math.abs(x) > Math.abs(y) ? (x < 0 ? 3 : 4) : y < 0 ? 1 : 2;
     if (this.stickDir && along(this.stickDir) > STICK_HOLD && along(strongest) < along(this.stickDir) * STICK_SWITCH) {
@@ -132,6 +135,7 @@ export class PadReader {
     this.heldDir = this.stickDir = 0;
     this.a = this.b = false;
     this.aim = undefined;
+    this.rx = 0;
   }
   /** For a robot this controller drives: once per tick. */
   state(): PlayerInput {

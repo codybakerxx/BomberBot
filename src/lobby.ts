@@ -83,7 +83,7 @@ import {
   type ModeId,
 } from './setup';
 import { DANCES, danceFrame, danceOf, stepDance, type DanceId } from './dances';
-import { BOMB_ICON, type GroupReset, Opt, choice, confirmFirst, group, heading, mount, note, slider, swipeable, toggle } from './ui';
+import { BOMB_ICON, type GroupReset, Opt, choice, confirmFirst, group, heading, infoNames, mount, note, slider, swipeable, toggle } from './ui';
 
 /** What the lobby needs to know in an online room (main.ts keeps the connection, online.ts). */
 export interface OnlineView {
@@ -1580,7 +1580,7 @@ export function createLobby(host: LobbyHost): {
     });
   const angelsBack = toggle({
     label: 'Angels come back',
-    hint: () => (s().afterlife === 'angel' ? 'An angel whose bomb knocks a robot out takes its place' : 'Turn Angel on first'),
+    hint: () => (s().afterlife === 'angel' ? 'An angel whose bomb knocks a robot out takes its place.' : 'Turn Angel on first.'),
     get: () => s().afterlife === 'angel' && s().angelsBack,
     set: (v) => {
       s().angelsBack = v;
@@ -1591,13 +1591,13 @@ export function createLobby(host: LobbyHost): {
   angelsBack.el.classList.add('sub-of'); // set in under Angel, which it belongs to
   const postMortem = toggle({
     label: 'Post-Mortem Behavior',
-    hint: 'What a robot out of lives does for the rest of the round',
+    hint: 'What a robot out of lives does for the rest of the round.',
     get: () => s().postMortem,
     set: (v) => {
       s().postMortem = v;
       changed();
     },
-    offText: 'Out of lives, you watch the rest of the round.',
+    offText: 'Out of lives, you watch.',
     under: [lifeAfter('angel'), angelsBack, lifeAfter('zombie')],
   });
   // The rules in groups, each under a small label (the owner's ask, 18 November 2026): the round's time, how
@@ -1620,13 +1620,13 @@ export function createLobby(host: LobbyHost): {
     group('Round time', '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9.5 2.5h5"/>', [
       toggle({
         label: 'Round timer',
-        hint: () => (s().horde ? 'When it runs out, zombies break in from the edge' : 'When it runs out, blocks fall in from the edge'),
+        hint: () => (s().horde ? 'At 0:00 zombies break in from the edge.' : 'At 0:00 blocks fall in from the edge.'),
         get: () => s().timerOn,
         set: (v) => {
           s().timerOn = v;
           changed();
         },
-        offText: 'No timer: a round lasts until one robot is left, and no blocks fall.',
+        offText: 'No timer: play until one robot is left.',
         under: [
           slider({
             label: 'Round length',
@@ -1644,22 +1644,22 @@ export function createLobby(host: LobbyHost): {
           toggle({
             // the Zombies mode's own rule (the owner's design, 8 December 2026)
             label: 'Zombie horde',
-            hint: 'At 0:00 the walls break open and zombies come in, in place of falling blocks. Their touch turns you.',
+            hint: 'At 0:00 zombies break in instead of falling blocks. Their touch turns you.',
             get: () => s().horde,
             set: (v) => {
               s().horde = v;
               changed();
             },
-            offText: 'At 0:00 blocks fall in from the edge.',
+            offText: 'Blocks fall in at 0:00.',
           }),
           slider({
             label: 'Closing in',
             relabel: () => (s().horde ? 'Zombie countdown' : 'Closing in'),
             hint: () => {
-              if (s().horde) return `Survive the zombies for ${CLOSE_IN[s().closeIn].secs} seconds. Then sudden death: the last one standing wins.`;
+              if (s().horde) return `Survive ${CLOSE_IN[s().closeIn].secs} s of zombies, then sudden death.`;
               const pw = previewWorld();
               const [kw, kh] = keptSize(pw.w, pw.h); // (9 by 7 on Standard, 7 by 5 on Mini and Big)
-              return `The blocks take ${CLOSE_IN[s().closeIn].secs} seconds to fall. A ${kw} by ${kh} area in the middle stays open.`;
+              return `Blocks fall for ${CLOSE_IN[s().closeIn].secs} s, leaving ${kw}×${kh} open in the middle.`;
             },
             min: 0,
             max: CLOSE_IN.length - 1,
@@ -1677,7 +1677,7 @@ export function createLobby(host: LobbyHost): {
     group('Winning', '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5.5a2.5 2.5 0 0 0 2.8 3.6M16 6h2.5a2.5 2.5 0 0 1-2.8 3.6M12 13v3.5M8.5 20h7M10 16.5h4V20h-4z"/>', [
       slider({
         label: 'Rounds to win',
-        hint: 'The first to win this many rounds wins the match',
+        hint: 'First to win this many rounds takes the match.',
         min: 1,
         max: MAX_FIRST_TO,
         normal: () => usual().firstTo,
@@ -1692,7 +1692,7 @@ export function createLobby(host: LobbyHost): {
     group('Lives', '<path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.3a4.2 4.2 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z"/>', [
       slider({
         label: 'Lives',
-        hint: 'Each round. Lose one and you are back in your corner, starting from scratch',
+        hint: 'Per round. Lose one and you restart in your corner.',
         min: 1,
         max: MAX_LIVES,
         normal: () => usual().lives,
@@ -1709,7 +1709,7 @@ export function createLobby(host: LobbyHost): {
       slider({
         // the owner's ask and name, 19 November 2026: a percentage of the arena (it was Few to Packed)
         label: 'Brick density',
-        hint: 'How much of the arena’s open floor starts as bricks (the corners stay clear). The picture above shows it.',
+        hint: 'Share of open floor that starts as bricks. Corners stay clear.',
         min: 0,
         max: BRICK_SHARE_MAX,
         step: BRICK_SHARE_STEP,
@@ -1726,7 +1726,7 @@ export function createLobby(host: LobbyHost): {
         label: 'Power-up density',
         hint: () => {
           const n = previewWorld().hidden.size; // (the arena in the picture: its own bricks, as Bricks sets them)
-          return `How many of the bricks hide a power-up. The arena above has ${n === 0 ? 'none' : n}.`;
+          return `Share of bricks hiding a power-up. This arena: ${n === 0 ? 'none' : n}.`;
         },
         min: 0,
         max: 100,
@@ -1742,23 +1742,23 @@ export function createLobby(host: LobbyHost): {
       toggle({
         // the owner's ask, 24 November 2026 (and the Item Drop mode's own rule)
         label: 'Item drop',
-        hint: 'A robot knocked out drops the power-ups it collected, for anyone to pick up',
+        hint: 'A robot knocked out drops its power-ups for anyone to grab.',
         get: () => s().itemDrop,
         set: (v) => {
           s().itemDrop = v;
           changed();
         },
-        offText: 'Power-ups go with a robot knocked out.',
+        offText: 'Power-ups vanish with it.',
       }),
       toggle({
         label: 'Custom power-ups',
-        hint: 'Which power-ups they are: how often each turns up, compared to the others',
+        hint: 'Pick which power-ups turn up, and how often.',
         get: () => s().itemsOn,
         set: (v) => {
           s().itemsOn = v;
           changed();
         },
-        offText: 'The usual mix. Shields, curses, laptops, decoys, trip wires, bubbles, overclocks and scramblers are very rare.',
+        offText: 'The usual mix, with the special ones very rare.',
         // One block per power-up (the owner's asks, 19 November 2026): its picture, name and what it does, its
         // switch (none for the extra bomb and the flame: always on), and right under it, set in under the name,
         // How often while it is on. A line only between one power-up and the next, so each slider and switch
@@ -1814,13 +1814,13 @@ export function createLobby(host: LobbyHost): {
     group('Start items', BOMB_ICON, [ // (the owner's name, 19 November 2026: it was Starting kit)
       toggle({
         label: 'Custom start',
-        hint: 'What everyone starts each round with',
+        hint: 'What everyone starts each round with.',
         get: () => s().startOn,
         set: (v) => {
           s().startOn = v;
           changed();
         },
-        offText: 'Everyone starts with 1 bomb, a 1-tile blast and normal speed.',
+        offText: '1 bomb, 1-tile blast, normal speed.',
         under: [
           slider({ label: 'Bombs', min: 1, max: MAX_BOMBS, normal: () => usual().startBombs, get: () => s().startBombs, set: (v) => ((s().startBombs = v), changed()), text: (v) => `${v} at a time` }),
           slider({ label: 'Blast', min: START_FIRE, max: MAX_FIRE, normal: () => usual().startFire, get: () => s().startFire, set: (v) => ((s().startFire = v), changed()), text: (v) => (v === 1 ? '1 tile' : `${v} tiles`) }),
@@ -1830,19 +1830,22 @@ export function createLobby(host: LobbyHost): {
     ], groupReset('start')),
   ];
   const refreshRules = mount($('rules'), rules);
-  // the map's own switches, shown under it on that map: Blackout's Lights on (the owner's ask, 8 December 2026)
-  const refreshMapOpts = mount($('mapOpts'), [
-    toggle({
-      label: 'Lights on',
-      hint: 'Blackout with the lights left on: it never goes dark',
-      get: () => s().lightsOn,
-      set: (v) => {
-        s().lightsOn = v;
-        changed();
-      },
-      offText: 'Pitch black, with a flash now and then and flashlights to find.',
-    }),
-  ]);
+  infoNames($('lobbyMatch')); // names only, what each does in a pop-up (the owner's ask, 13 December 2026)
+  // Blackout's Lights on: a switch over the top middle of its picture (the owner's ask, 8 and 13 December 2026)
+  const lights = $<HTMLButtonElement>('lightsChip');
+  for (const ev of ['pointerdown', 'touchstart'] as const) lights.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  lights.addEventListener('click', () => {
+    if (!canEdit()) return;
+    s().lightsOn = !s().lightsOn;
+    changed();
+  });
+  const refreshLights = (): void => {
+    lights.hidden = s().map !== 'blackout';
+    const on = s().lightsOn;
+    lights.setAttribute('aria-pressed', String(on));
+    lights.querySelector('span')!.textContent = on ? 'Lights on' : 'Lights off';
+    lights.title = on ? 'Lights on: Blackout never goes dark. Tap to turn them off.' : 'Lights off: pitch black, with flashes and flashlights. Tap to turn them on.';
+  };
   $('rulesReset').addEventListener('click', () =>
     confirmFirst('Reset all settings?', `Every match setting under the map (round time, winning, lives, arena and start items) goes back to the defaults for the ${arenaOf(s()).name} arena. The map, its size and your players stay as they are.`, 'Reset all', (yes) => {
       if (!yes) return;
@@ -2038,8 +2041,7 @@ export function createLobby(host: LobbyHost): {
       b.setAttribute('aria-label', `${m.name} mode: ${m.line}${on ? ', on' : ''}${on && m.id === 'random' && canEdit() ? '. Tap for new rules' : ''}`);
     }
     refreshRules();
-    $('mapOpts').hidden = s().map !== 'blackout';
-    if (!$('mapOpts').hidden) refreshMapOpts();
+    refreshLights();
     // whether Start can be pressed
     // Start at the end of the Match page, Next › at the end of the Players page (lit once you are ready;
     // not needed on a wide screen, which shows both pages)
@@ -2074,7 +2076,6 @@ export function createLobby(host: LobbyHost): {
     const ro = !canEdit() || !!room?.waiting;
     document.querySelector<HTMLElement>('#lobbyMatch .panel.arena')!.inert = !canEdit();
     $('rules').inert = !canEdit();
-    $('mapOpts').inert = !canEdit();
     $('allCpus').inert = !canEdit();
     $('lobbyMatch').classList.toggle('readonly', !canEdit());
     $('rulesReset').hidden = !canEdit();

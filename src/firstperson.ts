@@ -17,53 +17,186 @@ import type { MapId, Prefs } from './setup';
 
 const CARDINAL: Dir[] = [1, 4, 2, 3];
 const QUARTER = Math.PI / 2;
-const TURN_SECONDS = 0.15;
 const FOLLOW_SECONDS = 0.024;
 const HEAD_TOP = 1.16;
 const FLOAT = 2.7;
+/** How quickly the camera catches up with a turn, at Turn speed 100% (a quarter turn looks done in about 0.15 s). */
+const TURN_EASE = 0.045;
+/** After a drag or a stick lets go, how long before the camera eases back into the nearest lane, and how fast. */
+const SETTLE_AFTER = 0.45;
+const SETTLE_EASE = 0.12;
+/** A full stick, or a held key, turns this many radians a second at Turn speed 100%. */
+export const LOOK_RATE = 2.6;
+/** How far a drag must stray from the lane counted as forward before the next lane takes over (in quarter turns). */
+const LANE_SWITCH = 0.62;
 
-/** Keep the requested quarter-turn separate from the animated angle. A held swipe turns exactly once. */
+/**
+ * The ways to steer in first person (Settings in the lobby's View, and the quick menu). The rules only ever see
+ * the four map directions; these only decide which one your pad, keys or stick ask for.
+ * - follow: a direction walks that way at once, relative to the camera, and the camera swings round to follow.
+ * - look: drag the arena (or the right stick) to look; the pad moves forward, back and sideways from there.
+ * - swipe: as look, but a long quick swipe turns a quarter turn (on the arena or the pad), and a swipe down turns round.
+ * - map: the pad's directions are the map's, exactly as top down; the camera looks the way the robot faces.
+ * - tank: up walks on, left and right turn a quarter turn, down turns round (the first version).
+ */
+export type FpStyle = Prefs['fpStyle'];
+/** A pad direction as quarter turns from straight ahead: up 0, right 1, down 2, left -1. */
+const TURNS: Record<number, number> = { 1: 0, 4: 1, 2: 2, 3: -1 };
+const lane = (turns: number): Dir => CARDINAL[((turns % 4) + 4) % 4];
+
+/**
+ * The first-person camera and the translation of this player's directions. The camera's angle is local only:
+ * it never goes into the rules or online. A held direction counts once (a held swipe turns exactly once).
+ */
 export class Steering {
-  private turns = 0;
+  style: FpStyle = 'follow';
+  /** where the camera is heading (radians, clockwise from north), not counting a glance */
+  private target = 0;
+  /** a look away that eases back (map and tank, which keep their own idea of forward) */
+  private glance = 0;
+  /** the angle drawn */
+  private shown = 0;
+  /** the lane counted as straight ahead, in quarter turns (any whole number: it is never wrapped) */
+  private base = 0;
   private held: Dir = 0;
-  private from = 0;
-  private start = 0;
-  private duration = 0;
+  /** turn as you walk: the map direction being walked, kept while the same pad direction is held */
+  private walking: Dir = 0;
+  /** a pad direction used up by a swipe that turned: ignored until the thumb asks for another */
+  private muted: Dir = 0;
+  private last = -1;
+  private lookedAt = -Infinity;
+  /** the right stick, -1 to 1, read each frame */
+  stick = 0;
 
   reset(direction: Dir): void {
-    this.turns = CARDINAL.indexOf(direction || 2);
-    this.held = 0;
-    this.duration = 0;
+    this.base = CARDINAL.indexOf(direction || 2);
+    this.target = this.shown = this.base * QUARTER;
+    this.glance = 0;
+    this.held = this.walking = this.muted = 0;
+    this.lookedAt = -Infinity;
   }
 
+  setStyle(style: FpStyle): void {
+    if (style === this.style) return;
+    this.style = style;
+    this.target += this.glance;
+    this.glance = 0;
+    this.base = Math.round(this.target / QUARTER);
+    this.held = this.walking = this.muted = 0;
+  }
+
+  /** The lane the camera counts as straight ahead. */
   get facing(): Dir {
-    return CARDINAL[this.turns & 3];
+    return lane(this.base);
   }
 
-  angle(time: number): number {
-    const t = this.duration ? Math.max(0, Math.min(1, (time - this.start) / this.duration)) : 1;
-    return (this.from + (this.turns - this.from) * t * t * (3 - 2 * t)) * QUARTER;
+  private glancing(): boolean {
+    return this.style === 'map' || this.style === 'tank';
   }
 
-  read(raw: PlayerInput, p: Player, time: number, speed: number): PlayerInput {
+  /** A drag or the stick: radians to the right, applied at once. */
+  look(radians: number, time: number): void {
+    if (!radians) return;
+    this.lookedAt = time;
+    this.shown += radians;
+    if (this.glancing()) {
+      this.glance += radians;
+      return;
+    }
+    this.target += radians;
+    if (Math.abs(this.target / QUARTER - this.base) > LANE_SWITCH) {
+      this.base = Math.round(this.target / QUARTER);
+      this.held = 0; // turn as you walk: the held direction is read afresh from the new lane
+    }
+  }
+
+  /** Quarter turns to the right (a quick swipe, Q and E, a controller's shoulder buttons). */
+  turn(quarters: number, time: number): void {
+    if (this.style === 'map') {
+      // the map's directions do not change: a short look to that side, which eases back
+      this.glance += quarters * QUARTER;
+      this.lookedAt = time;
+      return;
+    }
+    this.base = Math.round(this.target / QUARTER) + quarters;
+    this.target = this.base * QUARTER;
+    this.glance = 0;
+    this.held = 0;
+  }
+
+  /** The angle to draw (radians, clockwise from north). Call once a frame. */
+  angle(time: number, speed = 100): number {
+    const dt = this.last < 0 ? 0 : Math.max(0, Math.min(0.1, time - this.last));
+    this.last = time;
+    if (this.stick) this.look(this.stick * LOOK_RATE * (speed / 100) * dt, time);
+    if (time - this.lookedAt > SETTLE_AFTER) {
+      const k = 1 - Math.exp(-dt / SETTLE_EASE);
+      if (this.glancing()) this.glance -= this.glance * k;
+      else this.target += (this.base * QUARTER - this.target) * k;
+    }
+    const goal = this.target + this.glance;
+    this.shown += (goal - this.shown) * (1 - Math.exp(-dt / (TURN_EASE * 100 / speed)));
+    return this.shown;
+  }
+
+  /**
+   * A quick swipe that turned (Swipe to turn, on the pad): the pad direction it made is not also a step to that
+   * side. The thumb has to ask for another direction (or lift) before it walks again.
+   */
+  swallow(dir: Dir): void {
+    this.muted = dir;
+  }
+
+  read(raw: PlayerInput, p: Player, time: number): PlayerInput {
     if (!p.alive || p.flying) {
-      this.held = 0;
+      this.held = this.walking = 0;
       return raw; // the wall and the plane have their own controls
     }
-    const { dir, a, b } = raw;
+    const { a, b } = raw;
+    let dir = raw.dir;
+    if (this.muted && dir !== this.muted) this.muted = 0;
+    if (this.muted) dir = 0;
     // The rules reverse walking themselves, after counting down one tick. Only turns are local.
     const flipped = p.scrambleTicks > 1;
-    if (dir !== this.held && dir >= 2) {
-      this.from = this.angle(time) / QUARTER;
-      this.turns += dir === 2 ? 2 : (dir === 4 ? 1 : -1) * (flipped ? -1 : 1);
-      this.start = time;
-      this.duration = TURN_SECONDS * 100 / speed;
-    }
+    const fresh = dir !== this.held;
     this.held = dir;
-    let walk: Dir = dir === 1 ? this.facing : 0;
+    let walk: Dir = 0;
+    switch (this.style) {
+      case 'map':
+        walk = dir;
+        if (p.facing) {
+          // the camera looks the way the robot faces (the nearest way round to where it is now)
+          const want = CARDINAL.indexOf(p.facing);
+          const now = Math.round(this.target / QUARTER);
+          this.base = now + ((((want - now) % 4) + 6) % 4) - 2;
+          this.target = this.base * QUARTER;
+        }
+        break;
+      case 'tank':
+        if (fresh && dir >= 2) {
+          this.base += dir === 2 ? 2 : TURNS[dir] * (flipped ? -1 : 1);
+          this.target = this.base * QUARTER;
+          this.glance = 0;
+        }
+        walk = dir === 1 ? this.facing : 0;
+        break;
+      case 'follow':
+        if (fresh) {
+          this.walking = dir ? lane(this.base + TURNS[dir]) : 0;
+          if (dir) {
+            this.base += TURNS[dir];
+            this.target = this.base * QUARTER;
+          }
+        }
+        walk = this.walking;
+        break;
+      default: // look, swipe: forward, back and sideways from the camera's lane
+        walk = dir ? lane(this.base + TURNS[dir]) : 0;
+    }
     // There is no separate aim in a walking input. The rules read facing *after* walking, so on a fresh
     // throw only, ask for that direction if the last walk didn't already set it. Never edit the player.
-    if (b && !p.prevB && p.carrying && p.throwWait <= 1 && !p.bubbleTicks) {
+    // (On the map's directions a throw goes the way the robot faces, as top down.)
+    if (this.style !== 'map' && b && !p.prevB && p.carrying && p.throwWait <= 1 && !p.bubbleTicks) {
       walk = !walk && p.facing === this.facing ? 0 : flipped ? BACK[this.facing] : this.facing;
     }
     return { dir: walk, a, b };
@@ -629,7 +762,7 @@ export class FirstPerson {
     const { x, y, z } = this.eye;
     const dir = angel ? angelAim(w, me).dir : p.facing;
     this.angle = angel && !dir ? Math.atan2(w.w / 2 - x, y - w.h / 2)
-      : angel || p !== me ? CARDINAL.indexOf(dir || 2) * QUARTER : this.steering.angle(time);
+      : angel || p !== me ? CARDINAL.indexOf(dir || 2) * QUARTER : this.steering.angle(time, prefs.turnSpeed);
     this.cos = Math.cos(this.angle);
     this.sin = Math.sin(this.angle);
     this.tilt = 0.22 + Math.max(0, z - 1.04) * 0.235;

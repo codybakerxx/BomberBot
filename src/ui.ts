@@ -521,3 +521,64 @@ export function wireFlash(): void {
     true,
   );
 }
+
+/**
+ * Settings named only, with what each does in a small pop-up when its name is tapped (the owner's ask,
+ * 13 December 2026: the Match page had a lot of words). Inside `root` the lines under the names are hidden;
+ * a tap on a name that has one shows it, and the switch's off line too while it is off. The switches still
+ * flip from their own buttons. The pop-up closes on the next tap anywhere, Escape or a controller's B.
+ */
+let infoBox: HTMLElement | null = null;
+export function infoOpen(): boolean {
+  return !!infoBox && !infoBox.hidden;
+}
+export function closeInfo(): void {
+  if (infoBox) infoBox.hidden = true;
+}
+export function infoNames(root: HTMLElement): void {
+  root.classList.add('info-names');
+  root.addEventListener(
+    'click',
+    (e) => {
+      const name = (e.target as HTMLElement).closest<HTMLElement>('.opt-name');
+      if (!name || !root.contains(name)) return;
+      const hint = name.querySelector('.opt-hint')?.textContent?.trim() ?? '';
+      const row = name.closest('.opt-group') ?? name.parentElement;
+      const off = row?.querySelector<HTMLElement>(':scope > .opt-off');
+      const offText = off && !off.hidden ? off.textContent?.trim() ?? '' : '';
+      if (!hint && !offText) return;
+      e.stopPropagation();
+      e.preventDefault();
+      showInfo(name, name.querySelector('.opt-label')?.textContent ?? '', hint, offText);
+    },
+    { capture: true },
+  );
+}
+function showInfo(at: HTMLElement, title: string, text: string, offText: string): void {
+  if (!infoBox) {
+    infoBox = el('div', 'info-pop');
+    infoBox.setAttribute('role', 'dialog');
+    infoBox.hidden = true;
+    document.body.append(infoBox);
+    // the next tap anywhere closes it (a tap on another name then opens that one's)
+    document.addEventListener('pointerdown', (e) => {
+      if (infoOpen() && !infoBox!.contains(e.target as Node)) closeInfo();
+    }, { capture: true });
+    window.addEventListener('scroll', closeInfo, { capture: true, passive: true });
+    window.addEventListener('resize', closeInfo);
+  }
+  const box = infoBox;
+  box.textContent = '';
+  box.append(el('div', 'info-title', title));
+  if (text) box.append(el('p', '', text));
+  if (offText) box.append(el('p', 'info-off', `Off: ${offText}`));
+  box.setAttribute('aria-label', title);
+  box.hidden = false;
+  const r = at.getBoundingClientRect();
+  const w = Math.min(320, window.innerWidth - 24);
+  box.style.width = `${w}px`;
+  box.style.left = `${Math.max(12, Math.min(r.left, window.innerWidth - w - 12))}px`;
+  const h = box.offsetHeight;
+  const below = r.bottom + 8;
+  box.style.top = `${below + h < window.innerHeight - 8 ? below : Math.max(8, r.top - h - 8)}px`;
+}

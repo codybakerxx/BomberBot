@@ -23,8 +23,8 @@ import { readDance, type DanceId } from './dances';
 import { createPadNav } from './padnav';
 import { PAD } from './bindings';
 import { createRemap } from './remap';
-import { CAMERA, CpuSlot, Guest, ITEM_NAMES, MatchSetup, Prefs, SHARPNESS, SOUND_GROUPS, SOUND_NAMES, TEAMS, arenaOf, clockText, defaultPrefs, defaultSetup, load, readPrefs, readSetup, rollCpus, rollRules, save, wearsCrown, wholeTile, worldConfig } from './setup';
-import { BOMB_ICON, Opt, answerConfirm, choice, confirmFirst, confirmOpen, group, heading, mount, note, slider, toggle, wireConfirm, wireFlash } from './ui';
+import { CAMERA, FP_STYLE_IDS, FP_STYLE_NAMES, CpuSlot, Guest, ITEM_NAMES, MatchSetup, Prefs, SHARPNESS, SOUND_GROUPS, SOUND_NAMES, TEAMS, arenaOf, clockText, defaultPrefs, defaultSetup, load, readPrefs, readSetup, rollCpus, rollRules, save, wearsCrown, wholeTile, worldConfig } from './setup';
+import { BOMB_ICON, Opt, answerConfirm, choice, confirmFirst, confirmOpen, group, closeInfo, heading, infoOpen, mount, note, slider, toggle, wireConfirm, wireFlash } from './ui';
 import { Hand, DEFAULT_SENS, OLD_SENS, SENS_DEG, SENS_MAX, STRAIGHT, sensTilt, standardAims } from './swipe';
 import { Online } from './online';
 import { DRAW, YOU_WON, banner, playHail, playWon, type Show } from './hail';
@@ -40,6 +40,19 @@ const ctx = canvas.getContext('2d', { alpha: false })!;
 const eyes = $<HTMLCanvasElement>('eyes');
 let first: FirstPerson | undefined;
 let firstRound = false;
+/** iOS can take a WebGL picture away (the app sent to the background): the overhead view stands in until it is back */
+let eyesLost = false;
+eyes.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault(); // (so the browser gives it back)
+  eyesLost = true;
+});
+eyes.addEventListener('webglcontextrestored', () => {
+  eyesLost = false;
+  first = undefined; // made again, with the same view, on the next frame
+  firstRound = false;
+});
+/** the invisible area over the arena that a drag looks round with in first person (see `wireLook`) */
+const lookZone = $('look');
 const staticLayer = document.createElement('canvas');
 /**
  * The floor and solid blocks (staticLayer) with the blocks' shadows and the breakable blocks on them: the
@@ -770,6 +783,7 @@ function sizeEyes(): void {
   eyes.width = canvas.width;
   eyes.height = canvas.height;
   eyes.style.cssText = canvas.style.cssText;
+  lookZone.style.cssText = canvas.style.cssText;
 }
 
 function noEyes(): void {
@@ -796,9 +810,138 @@ function prepareEyes(): void {
   firstRound = true;
 }
 
+/** First person is what this player sees this round (and so steers by). */
+function fpLive(): FirstPerson | undefined {
+  return first && firstRound && prefs.firstPerson && !eyesLost ? first : undefined;
+}
+
 function localInput(p: Player): PlayerInput {
   const raw = input.state();
-  return firstRound && first && prefs.firstPerson ? first.steering.read(raw, p, last / 1000, prefs.turnSpeed) : raw;
+  const fp = fpLive();
+  if (!fp) return raw;
+  fp.steering.setStyle(prefs.fpStyle);
+  return fp.steering.read(raw, p, last / 1000);
+}
+
+/**
+ * First person's ways to turn besides the pad (the owner's ask, 13 December 2026): a drag across the arena looks
+ * round (an invisible area over it: the arena has no controls on it, upright or sideways), or in Swipe to turn a
+ * long quick swipe turns a quarter turn, on the arena or on the pad; Q and E turn; a controller's right stick looks
+ * and its shoulder buttons turn. All of it only moves the camera here: what is sent is still a map direction.
+ */
+const DRAG_TURN = Math.PI; // a drag the arena's whole width looks half way round, at Turn speed 100%
+const FLICK_MS = 320; // a swipe that turns: this quick
+const FLICK_ARENA = 0.22; // and across this much of the arena (or 60 px at least)
+const FLICK_PAD = 80; // on the pad: this many pixels sideways, mostly level
+function wireLook(): void {
+  let id = -1;
+  let x = 0;
+  let x0 = 0;
+  let y0 = 0;
+  let t0 = 0;
+  let turned = false;
+  lookZone.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (id !== -1) return;
+    id = e.pointerId;
+    x = x0 = e.clientX;
+    y0 = e.clientY;
+    t0 = performance.now();
+    turned = false;
+    try {
+      lookZone.setPointerCapture(id);
+    } catch {
+      /* capture is a nicety */
+    }
+    initAudio();
+  });
+  lookZone.addEventListener('pointermove', (e) => {
+    const fp = fpLive();
+    if (e.pointerId !== id || !fp) return;
+    const box = lookZone.getBoundingClientRect();
+    const now = performance.now();
+    if (prefs.fpStyle === 'swipe') {
+      const tx = e.clientX - x0, ty = e.clientY - y0;
+      if (turned || now - t0 > FLICK_MS) return;
+      if (Math.abs(tx) > Math.max(60, box.width * FLICK_ARENA) && Math.abs(tx) > 1.4 * Math.abs(ty)) {
+        fp.steering.turn(Math.sign(tx), now / 1000);
+        turned = true;
+      } else if (Math.abs(ty) > Math.max(60, box.height * FLICK_ARENA) && Math.abs(ty) > 1.4 * Math.abs(tx)) {
+        fp.steering.turn(2, now / 1000);
+        turned = true;
+      }
+      return;
+    }
+    fp.steering.look(((e.clientX - x) / (box.width || 1)) * DRAG_TURN * (prefs.turnSpeed / 100), now / 1000);
+    x = e.clientX;
+  });
+  const end = (e: PointerEvent): void => {
+    if (e.pointerId === id) id = -1;
+  };
+  lookZone.addEventListener('pointerup', end);
+  lookZone.addEventListener('pointercancel', end);
+  lookZone.addEventListener('lostpointercapture', end);
+  // Swipe to turn on the pad too: a quick long swipe sideways turns, and is not also a step to that side
+  const zone = $('dzone');
+  let pid = -1;
+  let px = 0;
+  let py = 0;
+  let pt = 0;
+  let done = false;
+  zone.addEventListener('pointerdown', (e) => {
+    if (pid !== -1) return;
+    pid = e.pointerId;
+    px = e.clientX;
+    py = e.clientY;
+    pt = performance.now();
+    done = false;
+  });
+  zone.addEventListener('pointermove', (e) => {
+    const fp = fpLive();
+    if (e.pointerId !== pid || done || !fp || prefs.fpStyle !== 'swipe') return;
+    const now = performance.now();
+    if (now - pt > FLICK_MS) {
+      // a slow stroke: start timing again from here, so a quick swipe later in the same touch still turns
+      px = e.clientX;
+      py = e.clientY;
+      pt = now;
+      return;
+    }
+    const tx = e.clientX - px, ty = e.clientY - py;
+    if (Math.abs(tx) >= FLICK_PAD && Math.abs(tx) > 1.6 * Math.abs(ty)) {
+      fp.steering.turn(Math.sign(tx), now / 1000);
+      fp.steering.swallow(input.pad.dir);
+      done = true;
+    }
+  });
+  const lift = (e: PointerEvent): void => {
+    if (e.pointerId === pid) pid = -1;
+  };
+  zone.addEventListener('pointerup', lift);
+  zone.addEventListener('pointercancel', lift);
+  zone.addEventListener('lostpointercapture', lift);
+}
+wireLook();
+
+/** A controller's right stick and shoulder buttons in first person: once a frame. */
+let stickTurned = false;
+function lookPad(): void {
+  const fp = fpLive();
+  if (!fp) return;
+  fp.steering.stick = 0;
+  const r = input.mine();
+  if (mode !== 'playing' || !r) return;
+  const now = performance.now() / 1000;
+  const free = (b: number): boolean => !Object.values(prefs.padKeys).some((list) => list.includes(b)); // (not given to an action)
+  if (free(PAD.LB) && r.pressed(PAD.LB)) fp.steering.turn(-1, now);
+  if (free(PAD.RB) && r.pressed(PAD.RB)) fp.steering.turn(1, now);
+  const x = r.rx;
+  if (prefs.fpStyle === 'swipe') {
+    if (!stickTurned && Math.abs(x) > 0.75) {
+      fp.steering.turn(Math.sign(x), now);
+      stickTurned = true;
+    } else if (Math.abs(x) < 0.3) stickTurned = false;
+  } else if (Math.abs(x) > 0.18) fp.steering.stick = (x - Math.sign(x) * 0.18) / 0.82;
 }
 
 /** Your input, its steering (`aim`) kept only while you are flying the laptop's plane, when it is all it is for. */
@@ -877,7 +1020,7 @@ function render(time: number): void {
   // Keep the overhead game for flying and for the usual winner's dance. The scoreboard, chat, tips,
   // touch targets and menus keep their own places in either view.
   let drewEyes = false;
-  if (first && firstRound && prefs.firstPerson && !w.players[myIdx()].flying && !world.over) {
+  if (fpLive() && first && !w.players[myIdx()].flying && !world.over) {
     gctx.setTransform(1, 0, 0, 1, 0, 0);
     gctx.clearRect(0, 0, ghosts.width, ghosts.height);
     const scale = density();
@@ -892,6 +1035,8 @@ function render(time: number): void {
     }
   }
   if (eyes.hidden === drewEyes) eyes.hidden = !drewEyes;
+  const looking = drewEyes && mode === 'playing';
+  if (lookZone.hidden === looking) lookZone.hidden = !looking;
   if (!drewEyes) drawOverhead(w, time);
   // with nothing on it the layer is taken off the screen, so the browser has one big see-through picture
   // fewer to lay over the arena every frame
@@ -1362,9 +1507,10 @@ function frameWork(now: number): void {
   input.pollGamepad(); // the controllers: their sticks and buttons, for the round and the menus
   padNav.step(now, mode !== 'playing');
   guestPads();
-  if (prefs.firstPerson && !firstRound && (mode === 'playing' || mode === 'over')) {
+  if (prefs.firstPerson && !firstRound && !eyesLost && (mode === 'playing' || mode === 'over')) {
     try { prepareEyes(); } catch (error) { console.warn(error); noEyes(); }
   }
+  lookPad();
   if (net && netRound) {
     // online: the server's world moves on as its ticks come in (onRound's hooks), whatever screen is showing:
     // nobody can pause it. Here, what you press goes to the server (nothing while a menu is open) and the
@@ -1992,14 +2138,25 @@ const chat = createChat($('chatBtn'), $('chatPanel'), (text) => {
   else bubbles.say(myIdx(), text);
 });
 // These rows belong to the player, even in a room where only the host edits the map and rules.
+/** What each first-person control style does, for its info pop-up (the order of FP_STYLE_IDS). */
+const STYLE_HELP: Record<(typeof FP_STYLE_IDS)[number], string> = {
+  follow: 'Press a direction and you walk that way at once. The camera swings round to follow. Drag the arena to look round.',
+  look: 'Drag the arena to look round. Up walks where you look, down backs up, left and right step sideways.',
+  swipe: 'A long quick swipe turns a quarter turn: across the arena, or across the pad. Swipe the arena down to turn round. Up walks where you look, left and right step sideways.',
+  map: 'Directions work as in top down: up is always north. The camera looks the way you face. Drag the arena to glance round.',
+  tank: 'Up walks forward. Left and right turn a quarter turn, down turns round. Let go between two turns the same way. Drag to glance round.',
+};
 function viewOptions(inMatch: boolean): Opt {
   const change = (): void => {
     save('prefs', prefs);
+    first?.steering.setStyle(prefs.fpStyle);
     refreshView();
     quick.refresh();
   };
+  const hint = (text: string | (() => string)): string | (() => string) | undefined => (inMatch ? undefined : text);
   const view = choice({
     label: 'View',
+    hint: hint('First person is a test. Keys: Q and E turn. Controller: the right stick looks, LB and RB turn.'),
     values: () => ['Top down', 'First person (test)'],
     get: () => +prefs.firstPerson,
     set: (v) => {
@@ -2008,21 +2165,31 @@ function viewOptions(inMatch: boolean): Opt {
       change();
     },
   });
-  const tune = (label: string, key: keyof typeof CAMERA, suffix: string, hint?: string): Opt => slider({
-    label, ...CAMERA[key], hint: inMatch ? undefined : hint,
+  const style = choice({
+    label: 'Controls',
+    hint: hint(() => STYLE_HELP[prefs.fpStyle]),
+    values: () => FP_STYLE_NAMES,
+    get: () => Math.max(0, FP_STYLE_IDS.indexOf(prefs.fpStyle)),
+    set: (v) => {
+      prefs.fpStyle = FP_STYLE_IDS[v] ?? 'follow';
+      change();
+    },
+  });
+  const tune = (label: string, key: keyof typeof CAMERA, suffix: string, help: string): Opt => slider({
+    label, ...CAMERA[key], hint: hint(help),
     get: () => prefs[key],
     set: v => { prefs[key] = v; change(); },
     text: v => v + suffix,
   });
   const rows = [
-    tune('Eye height', 'eyeHeight', '%', '100% is level with the blocks.'),
-    tune('Field of view', 'fov', '°'),
+    style,
+    tune('Eye height', 'eyeHeight', '%', '100% is level with the tops of the blocks. Higher sees over them.'),
+    tune('Field of view', 'fov', '°', 'How wide you see.'),
   ];
   if (!inMatch) rows.push(
-    tune('Turn speed', 'turnSpeed', '%'),
-    toggle({ label: 'Mini-map', get: () => prefs.miniMap, set: v => { prefs.miniMap = v; change(); } }),
-    toggle({ label: 'Rival arrows', get: () => prefs.rivalArrows, set: v => { prefs.rivalArrows = v; change(); } }),
-    note('Up walks forward. Left and right turn once. Down turns around. Hold the menu button to change the view, eye height or field of view.'),
+    tune('Turn speed', 'turnSpeed', '%', 'How quickly the camera turns, and how far a drag looks.'),
+    toggle({ label: 'Mini-map', hint: 'A small map of the arena in the corner, north up.', get: () => prefs.miniMap, set: v => { prefs.miniMap = v; change(); } }),
+    toggle({ label: 'Rival arrows', hint: 'Arrows at the edge of the screen point to rivals you cannot see.', get: () => prefs.rivalArrows, set: v => { prefs.rivalArrows = v; change(); } }),
   );
   const el = document.createElement('div');
   el.className = 'view-controls';
@@ -3139,7 +3306,8 @@ function refreshPrefs(): void {
 // menu during a round, and goes from the lobby back to the title. Q and E turn the pages of the lobby and Settings.
 /** Back one step, the same from Escape or a controller's B: a question or a panel first, then the screen. */
 function goBack(): void {
-  if (confirmOpen()) answerConfirm(false);
+  if (infoOpen()) closeInfo();
+  else if (confirmOpen()) answerConfirm(false);
   else if (chat.isOpen()) chat.close();
   else if (quick.isOpen()) quick.close();
   else if (mode === 'title' && !$('onlineSheet').hidden) closeOnlineSheet();
@@ -3205,6 +3373,7 @@ window.addEventListener('keydown', (e) => {
     const d = e.code === 'KeyQ' ? -1 : 1;
     if (mode === 'lobby') lobby.turn(d);
     else if (mode === 'settings') stepSettings(d);
+    else if (mode === 'playing') fpLive()?.steering.turn(d, performance.now() / 1000); // (first person: Q and E turn)
   }
 });
 input.onFirstGesture = initAudio;

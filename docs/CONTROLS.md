@@ -73,23 +73,38 @@ Keys in the menus: Tab moves between buttons, ← and → change the setting in 
 
 ## First person (test)
 
-On **Match**, under the map, use **View** to choose **First person (test)**. Hold the three bars during a round to switch back to **Top down** or adjust the camera. A tap still opens the menu. The view is saved on this device. In an online room each person chooses independently. On one shared screen the camera follows P1, and the other controllers keep their usual directions.
+On **Match**, under the map, use **View** to choose **First person (test)**. Hold the three bars during a round to switch back to **Top down**, change the control style or adjust the camera. A tap still opens the menu. The view is saved on this device. In an online room each person chooses independently. On one shared screen the camera follows P1, and the other controllers keep their usual directions.
 
 | Setting | Range | Starts at |
 |---|---|---|
 | View | Top down or First person (test) | Top down |
+| Controls | the five styles below | Turn as you walk |
 | Eye height | 85% to 200% of a block | 104% |
 | Field of view | 60° to 100° across | 75° |
-| Turn speed | 50% to 200% | 100% (0.15 s per turn) |
+| Turn speed | 50% to 200% | 100% |
 | Mini-map | Off or on, north up | Off |
 | Rival arrows | Off or on | On |
 
-- Hold up on the pad, stick, W or ↑ to walk forward. Left and right turn a quarter turn per press or stroke. Down turns around. Let go between turns in the same direction. A scrambler reverses walking and swaps left and right.
-- A places a bomb. B keeps its usual jobs. A carried bomb goes along the lane the camera has turned to, even if the turn is still finishing on screen. When you turn without walking, throwing can take a small step. The rules set the robot's facing from a walk request immediately before they throw.
+### Control styles (the owner's ask, 13 December 2026)
+
+The first version only had tank turns and felt clunky, so there are five to test. Every style keeps the usual pad, keys, D-pad and stick, and every one has an invisible look area over the arena picture: drag across it to look left and right.
+
+| Style | Walking | Turning |
+|---|---|---|
+| Turn as you walk (default) | Every direction walks at once, relative to the camera: up ahead, right to your right, down back the way you came. | The camera swings round to the way you walk. Holding a direction keeps you on that lane. |
+| Drag to look | Up walks where you look, down backs up, left and right step sideways. | Drag the arena. Past half way to the next lane, forward becomes that lane. |
+| Swipe to turn | As Drag to look. | A long quick swipe across the arena, or across the swipe pad, turns a quarter turn. A swipe down the arena turns round. A swipe on the pad does not also step. |
+| Map directions | As in top down: up is always north. | The camera looks the way your robot faces. A drag only glances, then eases back. |
+| Tank turns (the first version) | Up walks forward. | Left and right turn a quarter turn, down turns round. Let go between turns the same way. |
+
+- Keyboard: **Q** and **E** turn a quarter turn left and right in every style (in Map directions they glance).
+- Controller: the right stick looks left and right (in Swipe to turn a flick of it turns), **LB** and **RB** turn a quarter turn unless they are given to an action.
+- A scrambler reverses the directions as usual; in Tank turns it also swaps the turns.
+- A places a bomb. B keeps its usual jobs. A carried bomb goes along the lane the camera faces, even if the turn is still finishing on screen. When you turn without walking, throwing can take a small step. The rules set the robot's facing from a walk request immediately before they throw.
 - The compass shows which way you face. The lower left shows available bombs, range and the kit you hold. A countdown warns you about a bomb underfoot or in your hands. The optional map, names and arrows respect Blackout's darkness.
 - A bubble raises the camera for the ride. Flying the plane temporarily restores top down. An angel looks into the arena from the wall with the usual wall controls. While down you can watch a surviving robot. When you rise as a zombie or return with another life the camera comes back to you. The end of the round shows the usual overhead celebration.
 
-If WebGL is unavailable the game tells you and switches back to Top down.
+If WebGL is unavailable the game tells you and switches back to Top down. If the picture is lost for a moment (an iPhone sends the game to the background), the round carries on in top down and first person comes back when the picture does.
 
 ## Flying the plane
 
