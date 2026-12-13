@@ -42,12 +42,29 @@ const SETTLE_EASE = 0.12;
 export const LOOK_RATE = 2.6;
 /** How far a drag must stray from the lane counted as forward before the next lane takes over (in quarter turns). */
 const LANE_SWITCH = 0.62;
+/** Zones: the pad read like a joystick, split from its middle into eight zones of 45°, counted clockwise from
+ * straight ahead: 0 ahead, 1 ahead and right, 2 right, 3 back and right, 4 back, 5 back and left, 6 left,
+ * 7 ahead and left. What each zone walks (1 ahead, -1 back) and how hard it turns (1 right, -1 left). */
+const ZONES = 8;
+/** A slanted zone turns more gently than a plain left or right, so a corner can be steered while walking. */
+const ZONE_SLANT_TURN = 0.6;
+const ZONE_WALK = [1, 1, 0, -1, -1, -1, 0, 1];
+const ZONE_TURN = [0, ZONE_SLANT_TURN, 1, ZONE_SLANT_TURN, 0, -ZONE_SLANT_TURN, -1, -ZONE_SLANT_TURN];
+/** Zones: the thumb has to be this many degrees past a border, inside the next zone, before that zone counts
+ * (so a thumb resting on a border does not flick between two)... */
+const ZONE_KEEP = 8;
+/** ...and stay there this long, in seconds (a thumb only passing through a zone does not set it off). */
+const ZONE_HOLD = 0.05;
+/** The four plain pad directions as an aim (AIM_STEPS steps clockwise from the screen's right), for a pad that gives no aim. */
+const AIM_OF_DIR: Record<number, number> = { 4: 0, 2: AIM_STEPS / 4, 3: AIM_STEPS / 2, 1: (AIM_STEPS * 3) / 4 };
 
 /**
  * The ways to steer in first person (Settings in the lobby's View, and the quick menu). The rules only ever see
  * the four map directions; these only decide which one your pad, keys or stick ask for.
  * - follow: left and right turn on the spot, smoothly, while held; up walks ahead, down backs up; a diagonal
  *   does both.
+ * - zones: the pad as a joystick in eight zones of 45°: ahead walks, left and right turn on the spot, the slants
+ *   between do both, back backs up. A zone counts only once the thumb is clearly inside it.
  * - look: drag the arena (or the right stick) to look; the pad moves forward, back and sideways from there.
  * - swipe: as look, but a long quick swipe turns a quarter turn (on the arena or the pad), and a swipe down turns round.
  * - map: the pad's directions are the map's, exactly as top down; the camera looks the way the robot faces.
@@ -79,10 +96,14 @@ export class Steering {
   private walking: Dir = 0;
   /** a pad direction used up by a swipe that turned: ignored until the thumb asks for another */
   private muted: Dir = 0;
-  /** turn as you walk: -1 turning left, 1 right, 0 not (left or right held) */
+  /** turn as you walk and zones: below 0 turning left, above 0 right, 0 not (1 is a full turn, a zone's slant less) */
   private turning = 0;
   /** turn as you walk: how fast the held turn is going (radians a second), easing up and coasting down */
   private rate = 0;
+  /** zones: the zone the thumb is counted as being in (-1: none), the one it has strayed into, and since when */
+  private zone = -1;
+  private nextZone = -1;
+  private nextSince = 0;
   private last = -1;
   private lookedAt = -Infinity;
   /** the right stick, -1 to 1, read each frame */
@@ -93,6 +114,7 @@ export class Steering {
     this.target = this.shown = this.base * QUARTER;
     this.glance = 0;
     this.held = this.walking = this.muted = this.spin = this.turning = this.rate = 0;
+    this.zone = this.nextZone = -1;
     this.lookedAt = -Infinity;
   }
 
@@ -103,11 +125,42 @@ export class Steering {
     this.glance = 0;
     this.base = Math.round(this.target / QUARTER);
     this.held = this.walking = this.muted = this.turning = 0;
+    this.zone = this.nextZone = -1;
   }
 
   /** The lane the camera counts as straight ahead. */
   get facing(): Dir {
     return lane(this.base);
+  }
+
+  /** Turn as you walk and Zones: a held turn spins the camera steadily, and it never settles into a lane. */
+  private spinning(): boolean {
+    return this.style === 'follow' || this.style === 'zones';
+  }
+
+  /**
+   * Zones: which of the eight zones the thumb is in, given where it points (an aim, or undefined for nothing
+   * held). The first zone counts at once: the pad has already made sure the thumb meant to move. After that the
+   * zone only changes once the thumb is ZONE_KEEP degrees past the border and has stayed there for ZONE_HOLD.
+   */
+  private zoneAt(aim: number | undefined, time: number): number {
+    if (aim === undefined) return (this.zone = this.nextZone = -1);
+    // where it points, in zones clockwise from straight ahead (the aim counts from the screen's right: up is ahead)
+    const at = (((aim / AIM_STEPS) * ZONES + ZONES / 4) % ZONES + ZONES) % ZONES;
+    const nearest = Math.round(at) % ZONES;
+    if (this.zone < 0) return (this.zone = nearest);
+    const off = Math.abs(at - this.zone);
+    const inside = Math.min(off, ZONES - off) <= 0.5 + ZONE_KEEP / (360 / ZONES);
+    if (inside || nearest === this.zone) {
+      this.nextZone = -1;
+    } else if (nearest !== this.nextZone || time < this.nextSince) {
+      this.nextZone = nearest;
+      this.nextSince = time;
+    } else if (time - this.nextSince >= ZONE_HOLD) {
+      this.zone = nearest;
+      this.nextZone = -1;
+    }
+    return this.zone;
   }
 
   private glancing(): boolean {
@@ -138,7 +191,7 @@ export class Steering {
       this.lookedAt = time;
       return;
     }
-    if (this.style === 'follow') {
+    if (this.spinning()) {
       // a quarter turn from wherever you look (this style never snaps to a lane)
       this.target += quarters * QUARTER;
       this.base = Math.round(this.target / QUARTER);
@@ -156,7 +209,7 @@ export class Steering {
     const dt = this.last < 0 ? 0 : Math.max(0, Math.min(0.1, time - this.last));
     this.last = time;
     if (this.stick) this.look(this.stick * LOOK_RATE * (speed / 100) * dt, time);
-    if (this.style === 'follow') {
+    if (this.spinning()) {
       // turn as you walk: held, the turn eases up to a steady speed; let go, it coasts to a stop and stays there
       const want = this.turning * SPIN_RATE * (speed / 100);
       this.rate += (want - this.rate) * (1 - Math.exp(-dt / (this.turning ? RAMP : COAST)));
@@ -170,7 +223,7 @@ export class Steering {
       else this.target += (this.base * QUARTER - this.target) * k;
     }
     const goal = this.target + this.glance;
-    if (this.style === 'follow') {
+    if (this.spinning()) {
       // a critically damped spring: starts gently, swings and settles with no overshoot, whatever the frame rate
       const w = 2 / (GLIDE * 100 / speed), x = w * dt;
       const fade = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
@@ -195,6 +248,7 @@ export class Steering {
   read(raw: PlayerInput, p: Player, time: number): PlayerInput {
     if (!p.alive || p.flying) {
       this.held = this.walking = this.turning = 0;
+      this.zone = this.nextZone = -1;
       return raw; // the wall and the plane have their own controls
     }
     const { a, b } = raw;
@@ -238,6 +292,21 @@ export class Steering {
           ahead = fwd > SLANT ? 1 : fwd < -SLANT ? -1 : 0;
           side = across > SLANT ? 1 : across < -SLANT ? -1 : 0;
         }
+        this.turning = flipped ? -side : side;
+        const x = this.target / QUARTER;
+        if (Math.abs(x - this.base) > LANE_SWITCH) this.base = Math.round(x);
+        walk = ahead > 0 ? this.facing : ahead < 0 ? lane(this.base + 2) : 0;
+        break;
+      }
+      case 'zones': {
+        // The owner's ask (13 December 2026): Turn as you walk, but by zone, like a joystick. Where the thumb is
+        // from where it started picks one of eight zones: ahead walks, left and right turn on the spot, the two
+        // slants ahead walk and turn, back backs up still looking ahead, and the two slants back back up and
+        // turn (the camera turns to the thumb's side, as in Turn as you walk, so right always looks right).
+        // Nothing held is the dead middle: no walking, and a turn coasts to a stop.
+        const z = this.zoneAt(dir ? raw.aim ?? AIM_OF_DIR[dir] : undefined, time);
+        const ahead = z < 0 ? 0 : ZONE_WALK[z];
+        const side = z < 0 ? 0 : ZONE_TURN[z];
         this.turning = flipped ? -side : side;
         const x = this.target / QUARTER;
         if (Math.abs(x - this.base) > LANE_SWITCH) this.base = Math.round(x);

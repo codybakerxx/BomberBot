@@ -165,6 +165,151 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
   assert.ok(quick.angle(0.25, 200) > slow.angle(0.25, 100) + 0.2, 'Turn speed counts');
 }
 
+// Zones (the owner's ask, 13 December 2026): Turn as you walk, but the pad is a joystick in eight zones of 45°.
+{
+  const p = arena().players[0];
+  const deg = (a: number) => (a * 180) / Math.PI;
+  /** an input pointing this many degrees clockwise from straight up the screen */
+  const point = (degrees: number, dir: Dir = 1): PlayerInput => {
+    const r = (degrees * Math.PI) / 180;
+    return { ...press(dir), aim: aimOf(Math.sin(r), -Math.cos(r)) };
+  };
+  /** hold an input for a time from a fresh start looking north: what it walked, and how far the camera turned */
+  const held = (inp: PlayerInput, seconds = 0.5, speed = 100) => {
+    const s = new Steering();
+    s.setStyle('zones');
+    s.reset(1);
+    s.angle(0, speed);
+    let walk: Dir = 0;
+    const steps: number[] = [];
+    let prev = 0;
+    for (let f = 1; f <= Math.round(seconds * 60); f++) {
+      walk = s.read(inp, p, f / 60).dir;
+      const now = deg(s.angle(f / 60, speed));
+      steps.push(now - prev);
+      prev = now;
+    }
+    return { walk, turned: prev, steps, s };
+  };
+  // each zone, from the thumb pointing at its middle: what it walks (north is ahead) and which way it turns
+  const zones: [number, Dir, number][] = [
+    [0, 1, 0], [45, 1, 1], [90, 0, 1], [135, 2, 1], [180, 2, 0], [225, 2, -1], [270, 0, -1], [315, 1, -1],
+  ];
+  const full = held(point(90)).turned;
+  for (const [at, walk, turn] of zones) {
+    const r = held(point(at), 0.25); // (a short hold: the camera has not yet turned into the next lane)
+    assert.equal(r.walk, walk, `the zone at ${at}° walks ${walk}`);
+    assert.equal(Math.sign(Math.round(r.turned)), turn, `the zone at ${at}° turns ${turn} (${r.turned}°)`);
+  }
+  // left and right turn on the spot for as long as they are held, smoothly: easing in, then steady, no marks
+  {
+    const r = held(point(90), 1.2);
+    assert.equal(r.walk, 0);
+    assert.ok(r.steps[0] > 0 && r.steps[0] < r.steps[20], 'eases into the turn');
+    const steady = r.steps.slice(30);
+    assert.ok(Math.min(...steady) > Math.max(...steady) * 0.97, 'a steady turn, never slowing at a mark');
+    assert.ok(r.turned > 135, `still turning, held (${r.turned}°)`);
+  }
+  // a slant turns more gently than a plain left or right, and walks the lane nearest the view as it comes round
+  {
+    const r = held(point(45));
+    assert.ok(r.turned > full * 0.4 && r.turned < full * 0.8, `a gentler turn (${r.turned}° against ${full}°)`);
+    const long = held(point(45), 1.5);
+    assert.equal(long.walk, CARDINAL_OF(long.turned));
+    assert.notEqual(long.walk, 1); // it has come round into another lane
+  }
+  // back backs up without turning round; back and to a side backs up as the camera turns to that side
+  assert.equal(held(point(180)).turned, 0);
+  assert.equal(held(point(180)).s.facing, 1);
+  // the dead middle: nothing held walks nowhere and turns nowhere, and a turn let go coasts to a stop
+  {
+    assert.deepEqual([held(press(0)).walk, held(press(0)).turned], [0, 0]);
+    const { s } = held(point(90), 0.5);
+    const before = deg(s.angle(0.5));
+    let a = before, last = before, t = 0.5;
+    for (let f = 0; f < 120; f++) {
+      t += 1 / 60;
+      assert.equal(s.read(press(0), p, t).dir, 0);
+      last = a;
+      a = deg(s.angle(t));
+    }
+    assert.ok(a > before && a < before + 25, `coasts to a stop (${before}° to ${a}°)`);
+    assert.ok(Math.abs(a - last) < 1e-6, 'and stopped');
+    // and the next touch starts in whichever zone it points at, at once
+    assert.equal(s.read(point(0), p, t + 0.01).dir, CARDINAL_OF(a));
+  }
+  // intent: a thumb just over a border stays in its zone; clearly inside the next one, held a moment, it changes
+  {
+    const s = new Steering();
+    s.setStyle('zones');
+    s.reset(1);
+    s.angle(0);
+    let t = 0;
+    const hold = (inp: PlayerInput, seconds: number) => {
+      let walk: Dir = 0;
+      for (const until = t + seconds; t < until - 1e-9; ) {
+        t += 1 / 60;
+        walk = s.read(inp, p, t).dir;
+        s.angle(t);
+      }
+      return walk;
+    };
+    assert.equal(hold(point(0), 0.1), 1); // ahead
+    assert.equal(hold(point(28), 0.5), 1); // 5.5° past the border (at 22.5°): still ahead
+    near(s.angle(t), 0); // and no turn
+    assert.equal(s.read(point(34), p, t + 0.001).dir, 1); // 11.5° past it, but only just: not yet
+    near(s.angle(t), 0);
+    hold(point(34), 0.1); // held there: ahead and right
+    assert.ok(s.angle(t) > 0, 'turning right now');
+    const a = s.angle(t);
+    // coming back, the same holds the other way: just short of the border still turns
+    hold(point(17), 0.2);
+    assert.ok(s.angle(t) > a + 0.1, 'still ahead and right, 5.5° back over the border');
+    // a flick through other zones on the way does not set them off: right, for less than the hold, then ahead
+    hold(point(0), 0.5); // ahead again, the turn coasted out
+    const still = s.angle(t);
+    assert.equal(s.read(point(90), p, t + 0.02).dir, CARDINAL_OF(deg(still)));
+    assert.equal(s.read(point(0), p, t + 0.04).dir, CARDINAL_OF(deg(still)));
+    hold(point(0), 0.3);
+    assert.ok(Math.abs(s.angle(t) - still) < 0.01, 'the flick turned nothing');
+  }
+  // keys and a D-pad point eight ways, each straight at a zone's middle; a pad with no aim counts as four
+  {
+    const keys = (vx: number, vy: number, dir: Dir): PlayerInput => ({ ...press(dir), aim: aimOf(vx, vy) });
+    const eight: [PlayerInput, Dir, number][] = [
+      [keys(0, -1, 1), 1, 0], [keys(1, -1, 1), 1, 1], [keys(1, 0, 4), 0, 1], [keys(1, 1, 2), 2, 1],
+      [keys(0, 1, 2), 2, 0], [keys(-1, 1, 2), 2, -1], [keys(-1, 0, 3), 0, -1], [keys(-1, -1, 1), 1, -1],
+      [press(1), 1, 0], [press(4), 0, 1], [press(2), 2, 0], [press(3), 0, -1],
+    ];
+    for (const [inp, walk, turn] of eight) {
+      const r = held(inp, 0.25);
+      assert.deepEqual([r.walk, Math.sign(Math.round(r.turned))], [walk, turn], `keys ${JSON.stringify(inp)}`);
+    }
+  }
+  // a controller's stick, through the real reader: pushed up and a little right is still ahead; well over, the slant
+  {
+    const pad = new PadReader(0);
+    const stick = (x: number, y: number) => {
+      const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+      pad.read({ axes: [x, y, 0, 0], buttons } as unknown as Gamepad, defaultPad());
+      return pad.state();
+    };
+    assert.deepEqual([held(stick(0.2, -1), 0.25).walk, held(stick(0.2, -1), 0.25).turned], [1, 0]);
+    assert.ok(held(stick(0.8, -0.8), 0.25).turned > 5);
+    assert.equal(held(stick(1, 0), 0.25).walk, 0);
+    assert.equal(held(stick(0, 0), 0.25).turned, 0); // the stick at rest
+  }
+  // Turn speed counts, and the rules are never touched
+  assert.ok(held(point(90), 0.25, 200).turned > held(point(90), 0.25, 100).turned + 10, 'Turn speed counts');
+  {
+    const w = arena(), before = worldHash(w), s = new Steering();
+    s.setStyle('zones');
+    s.reset(1);
+    for (let f = 0; f < 60; f++) { s.read(point(f * 7), w.players[0], f / 60); s.angle(f / 60); }
+    assert.equal(worldHash(w), before);
+  }
+}
+
 // Drag to look: a drag turns the camera at once; past half way to the next lane, forward is that lane.
 {
   const p = arena().players[0], s = new Steering();
