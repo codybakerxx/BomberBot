@@ -13,6 +13,7 @@
 import { createWorld, step, ticksLeft, wireSpot, inRound, stageStarts, World, PlayerInput, type Player, Dir, TICK_HZ, DEATH_TICKS, type GameEvent } from './sim';
 import { Bot, BotLevel, BOT_LEVELS, LEVELS, createBot, botInput, createDecoyBrains, decoyInputs } from './bot';
 import { COLORS, NOBODY, botName, colorById, drawAngels, drawBarrel, drawFloor, drawSignalIcon, drawGround, drawHead, drawItemTile, drawStatic, drawDynamic, drawGhosts, drawWireIcon, drawZombieIcon, groundKey, setMap, setOrangeFire, warmSprites } from './render';
+import { FirstPerson } from './firstperson';
 import { drawBeltIcon } from './factory';
 import { Input, PadReader, pilotAim, typing } from './input';
 import { drawTitle, closeTitle, drawIcon } from './title';
@@ -22,7 +23,7 @@ import { readDance, type DanceId } from './dances';
 import { createPadNav } from './padnav';
 import { PAD } from './bindings';
 import { createRemap } from './remap';
-import { CpuSlot, Guest, ITEM_NAMES, MatchSetup, Prefs, SHARPNESS, SOUND_GROUPS, SOUND_NAMES, TEAMS, arenaOf, clockText, defaultPrefs, defaultSetup, load, readPrefs, readSetup, rollCpus, rollRules, save, wearsCrown, wholeTile, worldConfig } from './setup';
+import { CAMERA, CpuSlot, Guest, ITEM_NAMES, MatchSetup, Prefs, SHARPNESS, SOUND_GROUPS, SOUND_NAMES, TEAMS, arenaOf, clockText, defaultPrefs, defaultSetup, load, readPrefs, readSetup, rollCpus, rollRules, save, wearsCrown, wholeTile, worldConfig } from './setup';
 import { BOMB_ICON, Opt, answerConfirm, choice, confirmFirst, confirmOpen, group, heading, mount, note, slider, toggle, wireConfirm, wireFlash } from './ui';
 import { Hand, DEFAULT_SENS, OLD_SENS, SENS_DEG, SENS_MAX, STRAIGHT, sensTilt, standardAims } from './swipe';
 import { Online } from './online';
@@ -36,6 +37,9 @@ const canvas = $<HTMLCanvasElement>('cv');
 // (the arena is drawn over the whole of its canvas every frame, so the canvas need not be see-through: the
 // browser can then put it on the screen without blending it with what is behind)
 const ctx = canvas.getContext('2d', { alpha: false })!;
+const eyes = $<HTMLCanvasElement>('eyes');
+let first: FirstPerson | undefined;
+let firstRound = false;
 const staticLayer = document.createElement('canvas');
 /**
  * The floor and solid blocks (staticLayer) with the blocks' shadows and the breakable blocks on them: the
@@ -299,6 +303,7 @@ window.addEventListener('touchstart', showTouch, { passive: true, once: true });
  */
 function newWorld(): void {
   const seed = (Math.random() * 2 ** 31) | 0;
+  firstRound = false;
   world = createWorld(worldConfig(setup, myColor, seed, guests.map((g) => g.colorId)));
   bubbles.clear();
   bots = matchCpus().map((c, i) => createBot(i + 1 + guests.length, c.level, seed));
@@ -435,6 +440,7 @@ function layout(): void {
   const infoRow = !stacked ? 0 : band ? SCORE_BAND : Math.max(CHAT_ROOM, Math.round((T / dpr) * INFO_ROWS));
   const top = onPixel(stacked ? topBar + infoRow : (H - ch) / 2);
   canvas.style.top = `${top}px`;
+  if (first) sizeEyes();
   // the ghost layer: over the arena and everything above it, on the same pixels as the arena
   ghostTop = Math.round(top * dpr);
   ghosts.width = canvas.width;
@@ -759,9 +765,46 @@ function shake(time: number): void {
   shaken = true;
 }
 
+/** Use the exact same pixel grid as the arena, including the player's Sharpness setting. */
+function sizeEyes(): void {
+  eyes.width = canvas.width;
+  eyes.height = canvas.height;
+  eyes.style.cssText = canvas.style.cssText;
+}
+
+function noEyes(): void {
+  eyes.hidden = true;
+  first = undefined;
+  firstRound = false;
+  prefs.firstPerson = false;
+  save('prefs', prefs);
+  refreshView();
+  quick.refresh();
+  showTip('WebGL unavailable. Using Top down.');
+}
+
+// Set up before reading any presses. If the context cannot be made the same frame plays top down.
+function prepareEyes(): void {
+  if (!first) {
+    const gl = eyes.getContext('webgl', { alpha: false, antialias: false, stencil: false });
+    if (!gl || gl.isContextLost()) return noEyes();
+    sizeEyes();
+    first = new FirstPerson(gl);
+  }
+  const w = shownWorld();
+  first.reset(w, w.players[myIdx()]);
+  firstRound = true;
+}
+
+function localInput(p: Player): PlayerInput {
+  const raw = input.state();
+  return firstRound && first && prefs.firstPerson ? first.steering.read(raw, p, last / 1000, prefs.turnSpeed) : raw;
+}
+
 /** Your input, its steering (`aim`) kept only while you are flying the laptop's plane, when it is all it is for. */
-function flyingAim(inp: PlayerInput): PlayerInput {
+function flyingAim(): PlayerInput {
   const me = shownWorld().players[myIdx()];
+  const inp = localInput(me);
   if (inp.aim !== undefined && !(me && me.flying > 0)) delete inp.aim;
   return pilot(inp, me);
 }
@@ -830,9 +873,40 @@ function render(time: number): void {
   shake(time);
   // (online the drawn world runs a little ahead of the server's: a block that has landed in it is drawn in now)
   const w = shownWorld();
+  clock = time;
+  // Keep the overhead game for flying and for the usual winner's dance. The scoreboard, chat, tips,
+  // touch targets and menus keep their own places in either view.
+  let drewEyes = false;
+  if (first && firstRound && prefs.firstPerson && !w.players[myIdx()].flying && !world.over) {
+    gctx.setTransform(1, 0, 0, 1, 0, 0);
+    gctx.clearRect(0, 0, ghosts.width, ghosts.height);
+    const scale = density();
+    gctx.setTransform(scale, 0, 0, scale, 0, ghostTop);
+    try {
+      first.frame(w, w.players[myIdx()], setup.map, prefs, time, gctx, canvas.width / scale, canvas.height / scale, scoreName, crowned);
+      if (eyes.style.transform !== canvas.style.transform) eyes.style.transform = canvas.style.transform;
+      drewEyes = ghostsShown = true;
+    } catch (error) {
+      console.warn(error);
+      noEyes();
+    }
+  }
+  if (eyes.hidden === drewEyes) eyes.hidden = !drewEyes;
+  if (!drewEyes) drawOverhead(w, time);
+  // with nothing on it the layer is taken off the screen, so the browser has one big see-through picture
+  // fewer to lay over the arena every frame
+  if (ghostsShown !== ghostsOn) {
+    ghostsOn = ghostsShown;
+    ghosts.style.display = ghostsOn ? '' : 'none';
+  }
+  drawTimer();
+  drawScore();
+  bubbles.place((i) => headAt[i] ?? null, bubbleRoom);
+}
+
+function drawOverhead(w: World, time: number): void {
   if (landedIn(w) !== staticLanded) redrawStatic();
   ctx.drawImage(ground(w), 0, 0);
-  clock = time;
   const winner = world.over ? world.over.winner : -1;
   drawDynamic(ctx, w, T, time, myIdx(), winner >= 0 && decidedAt >= 0 ? { player: winner, t: time - decidedAt, dance: danceOf(winner) } : undefined, crowned, true);
   // a few of the robots' pictures made ahead of need, so play does not stutter (the winner's dance included)
@@ -844,15 +918,6 @@ function render(time: number): void {
   ghostsShown = prefs.ghosts ? drawGhosts(gctx, w, T, -ghostTop) : false; // they can be switched off in Settings › Graphics
   // angels on the wall are part of the game, so they are drawn whatever that setting says
   if (drawAngels(gctx, w, T, time)) ghostsShown = true;
-  // with nothing on it the layer is taken off the screen, so the browser has one big see-through picture
-  // fewer to lay over the arena every frame
-  if (ghostsShown !== ghostsOn) {
-    ghostsOn = ghostsShown;
-    ghosts.style.display = ghostsOn ? '' : 'none';
-  }
-  drawTimer();
-  drawScore();
-  bubbles.place((i) => headAt[i] ?? null, bubbleRoom);
 }
 
 /** The result panel, by another name, for announce (whose own `finish` plays the win animation first). */
@@ -963,7 +1028,7 @@ function tick(): void {
   // your controls give. Once the round is decided nobody is asked for anything: the winner celebrates.
   const inputs: (PlayerInput | undefined)[] = [];
   if (!world.over) {
-    inputs[0] = pilot(input.state(), world.players[0]);
+    inputs[0] = pilot(localInput(world.players[0]), world.players[0]);
     guests.forEach((g, i) => (inputs[i + 1] = pilot(input.reader(g.pad)?.state(), world.players[i + 1])));
     for (const b of bots) inputs[b.id] = botInput(world, b);
     decoyInputs(world, decoyBrains, inputs); // (the decoys' presses, after the players')
@@ -1297,11 +1362,14 @@ function frameWork(now: number): void {
   input.pollGamepad(); // the controllers: their sticks and buttons, for the round and the menus
   padNav.step(now, mode !== 'playing');
   guestPads();
+  if (prefs.firstPerson && !firstRound && (mode === 'playing' || mode === 'over')) {
+    try { prepareEyes(); } catch (error) { console.warn(error); noEyes(); }
+  }
   if (net && netRound) {
     // online: the server's world moves on as its ticks come in (onRound's hooks), whatever screen is showing:
     // nobody can pause it. Here, what you press goes to the server (nothing while a menu is open) and the
     // picture that is drawn moves on to now, your robot with it (predict.ts).
-    net.frame(now, mode === 'playing' ? packInput(flyingAim(input.state())) : 0);
+    net.frame(now, mode === 'playing' ? packInput(flyingAim()) : 0);
   } else if (mode === 'playing' || mode === 'over') {
     // The round moves on in ticks of a sixtieth of a second, as many as the time that has passed holds. A
     // screen's frames are a sixtieth apart too, but never exactly (16.6 ms, then 16.8), and counted strictly
@@ -1923,6 +1991,52 @@ const chat = createChat($('chatBtn'), $('chatPanel'), (text) => {
   if (net) net.send({ t: 'chat', text });
   else bubbles.say(myIdx(), text);
 });
+// These rows belong to the player, even in a room where only the host edits the map and rules.
+function viewOptions(inMatch: boolean): Opt {
+  const change = (): void => {
+    save('prefs', prefs);
+    refreshView();
+    quick.refresh();
+  };
+  const view = choice({
+    label: 'View',
+    values: () => ['Top down', 'First person (test)'],
+    get: () => +prefs.firstPerson,
+    set: (v) => {
+      prefs.firstPerson = !!v;
+      firstRound = false;
+      change();
+    },
+  });
+  const tune = (label: string, key: keyof typeof CAMERA, suffix: string, hint?: string): Opt => slider({
+    label, ...CAMERA[key], hint: inMatch ? undefined : hint,
+    get: () => prefs[key],
+    set: v => { prefs[key] = v; change(); },
+    text: v => v + suffix,
+  });
+  const rows = [
+    tune('Eye height', 'eyeHeight', '%', '100% is level with the blocks.'),
+    tune('Field of view', 'fov', '°'),
+  ];
+  if (!inMatch) rows.push(
+    tune('Turn speed', 'turnSpeed', '%'),
+    toggle({ label: 'Mini-map', get: () => prefs.miniMap, set: v => { prefs.miniMap = v; change(); } }),
+    toggle({ label: 'Rival arrows', get: () => prefs.rivalArrows, set: v => { prefs.rivalArrows = v; change(); } }),
+    note('Up walks forward. Left and right turn once. Down turns around. Hold the menu button to change the view, eye height or field of view.'),
+  );
+  const el = document.createElement('div');
+  el.className = 'view-controls';
+  const refresh = mount(el, [view, ...rows]);
+  return {
+    el,
+    refresh() {
+      for (const row of rows) row.el.hidden = !prefs.firstPerson;
+      refresh();
+    },
+  };
+}
+const refreshView = mount($('viewOpts'), [viewOptions(false)]);
+
 /**
  * The quick menu (the owner's ask, 24 November 2026): the menu button held down opens a few settings over the
  * round without stopping it: sound on or off, the volume, and movement sensitivity. A tap still opens the menu.
@@ -1931,6 +2045,7 @@ const quick = createQuickMenu(
   $('menuBtn'),
   quickMenu,
   [
+    viewOptions(true),
     toggle({
       label: 'Sound effects',
       get: () => prefs.soundOn,
@@ -2416,6 +2531,7 @@ function onRound(w: World, s: Seat[], score: Score, fresh: boolean): void {
     redrawStatic();
     return;
   }
+  firstRound = false;
   if (fresh && roundNo <= 1) {
     angelTipShown = laptopTipShown = hordeTipShown = false; // a new match
     kindTipsShown.clear();
@@ -3009,6 +3125,7 @@ function showApp(): void {
 $('appInstall').addEventListener('click', () => void install());
 
 function refreshPrefs(): void {
+  refreshView();
   remap?.refresh();
   quick?.refresh(); // (the quick menu shows some of the same settings)
   refreshSound();

@@ -231,6 +231,12 @@ This is the brief the project started from.
 | Robot faces (7 December 2026) | The owner's ask, from a sheet of nine robot faces: glowing eyes on the visor. The winner's dance has its own (Party happy, Spin starry-eyed, Wave a wink); everyone looks worried in the last 5 s of the timer and surprised as the blocks start. Eight faces drawn; angry, focused and sleepy not used yet. |
 | A pass for speed and stutters (6 December 2026) | The owner asked to optimise the game, reduce lag and catch bugs. Breaking blocks drawn from stones cut out once (the most drawing in a chain of blasts), bomb gradients made once, the CPU players a fifth quicker on the Factory with every decision unchanged, a lobby leak of window listeners fixed, a frame that goes wrong no longer stops the game, and a Smoothness line in Settings › Graphics to screenshot if a round ever stutters. `docs/CODE-GUIDE.md` › Keeping it smooth. |
 
+### First person experiment (December 2026)
+
+The owner wants to try hiding and peeking above the blocks in the existing battle. Every map and size uses the same game and the same online room. The switch is local to each screen. The starting height shows just the top of a helmet across a block. The local player can change that height and the field of view during a match. See [Controls](CONTROLS.md#first-person-test) for the ranges, turning, throwing and special cases.
+
+On the phone, check how easy it is to find a way out after dropping a bomb, whether a peeking rival is easy to spot and the Smoothness line during a big chain. Browser tests on a computer cannot establish the feel or frame rate on an iPhone.
+
 ## Still open
 
 Now kept in **To do** above. Settled since this list was written: round length and rounds to win are lobby settings; the square is 7 by 5 or 9 by 7; there are five maps. Seeing what you hold was Your kit in the menu, taken out at the owner's word (28 November 2026); Match my thumb was taken out of the game.

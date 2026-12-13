@@ -101,7 +101,8 @@
    * Do not remove either. A new position: fixed canvas goes in the html.booting rule (tests/page.test.ts).
    */
   #cv { position: fixed; display: block; background: var(--void); }
-  html.booting #cv, html.booting #score, html.booting #ghosts { display: none !important; }
+  #eyes { position: fixed; pointer-events: none; background: var(--void); }
+  html.booting #eyes, html.booting #cv, html.booting #score, html.booting #ghosts { display: none !important; }
   /* the round timer. layout() in main.ts sets `left` to the middle of the screen (upright) or of the side column (sideways). */
   #timer {
     position: fixed;
@@ -135,6 +136,10 @@
   .quick-pop { position: fixed; z-index: 3; width: min(320px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 8px; padding: 10px; background: rgba(16, 20, 32, 0.97); border: 1px solid rgba(255, 197, 106, 0.45); border-radius: 16px; box-shadow: 0 16px 34px rgba(0, 0, 0, 0.6); animation: tip-in 0.16s ease-out; }
   .quick-pop[hidden] { display: none; }
   @media (max-height: 430px) { .quick-pop { max-height: calc(100vh - 56px); overflow-y: auto; } }
+  #quickMenu { max-height: calc(100vh - 56px); overflow-y: auto; }
+  .view-controls > [hidden], .map-opts[hidden] { display: none; }
+  #viewOpts .opt-choice .opt-value { width: clamp(110px, 35vw, 146px); font-size: 14px; }
+  #quickMenu .opt-choice .opt-value { width: 122px; font-size: 13px; }
   .quick-pop h3 { margin: 2px 4px 0; font: 700 13px/1 var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); }
   .quick-pop .opts > .opt, .quick-pop .opts > .opt-group { background: #131827; }
   .chat-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
@@ -824,10 +829,10 @@
   .opt-split .opt-label { overflow-wrap: anywhere; } /* (8 on their own, 1v1v1v1v1v1v1v1, has no spaces to wrap at) */
   .slot .edit { position: absolute; top: 8px; right: 8px; font: 700 10px/1 var(--font-display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-dim); }
   /* the settings rows (ui.ts) */
-  .opts { display: flex; flex-direction: column; gap: 6px; }
+  .opts, .view-controls { display: flex; flex-direction: column; gap: 6px; }
   .map-opts { margin: 10px 0 4px; }
   .opt-group { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
-  .opts > .opt { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .opts > .opt, .view-controls > .opt { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
   /* options in groups, each under a small label with an icon (group() in ui.ts; the Match page's rules) */
   #rules { gap: 22px; }
   .set-group { display: flex; flex-direction: column; gap: 8px; }
@@ -1147,6 +1152,7 @@
 </head>
 <body>
 <canvas id="cv"></canvas>
+<canvas id="eyes" aria-label="First person arena" hidden></canvas>
 <div id="timer" role="timer" aria-label="Time left in the round">1:30</div>
 <canvas id="score" role="img" aria-label="Rounds won"></canvas>
 <button id="menuBtn" type="button" aria-label="Menu (hold for quick settings)"><i></i></button>
@@ -1253,6 +1259,8 @@
         </div>
         <!-- the map's own switches, under it while it is shown: Blackout's Lights on (the owner's ask, 8 December 2026) -->
         <div class="opts map-opts" id="mapOpts" hidden></div>
+        <!-- Personal, including for a guest. Outside the host-only map and rules. -->
+        <div class="opts map-opts" id="viewOpts"></div>
         <!-- ready-made rules (the owner's ask, 23 November 2026): Classic, Hardcore, Random; a rule changed by hand: Custom -->
         <div class="sec-head page-head"><span>Mode</span><span id="modeNow"></span></div>
         <div class="size-pick mode-pick" id="modePick" role="group" aria-label="Mode"></div>

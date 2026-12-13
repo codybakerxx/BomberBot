@@ -1,0 +1,896 @@
+/**
+ * Experimental view. Only the local controller translates a direction. Everything drawn here is read from
+ * the very same shownWorld as the overhead picture, including prediction, decoys and Blackout's lights.
+ * Coordinates are the rules' x and y (south is positive y), with z up. One block is one tile high.
+ */
+import {
+  BACK, DX, DY, HARD, SOFT, TNT, FALL_TICKS, FLY_TICKS_PER_TILE, FLAME_TICKS, DROP_TICKS,
+  TRAIN_CARS, TRAIN_COUPLING, BELT_WARN_TICKS, ANGEL_BOMBS, ANGEL_FIRE, TICK_HZ, TURN_STEPS,
+  allies, angelAim, angelReach, perimeterAt, trainSpan, flashLight, redFlash, lights, isLit,
+  type World, type Dir, type Player, type PlayerInput, type ItemKind, type Flame, type Light,
+} from './sim';
+import {
+  colorById, drawFloor, drawHard, drawSoft, drawBarrel, drawItemTile, ITEM_COLOR, hordeLook,
+  softVariant, groundKey, type BotColor,
+} from './render';
+import type { MapId, Prefs } from './setup';
+
+const CARDINAL: Dir[] = [1, 4, 2, 3];
+const QUARTER = Math.PI / 2;
+const TURN_SECONDS = 0.15;
+const FOLLOW_SECONDS = 0.024;
+const HEAD_TOP = 1.16;
+const FLOAT = 2.7;
+
+/** Keep the requested quarter-turn separate from the animated angle. A held swipe turns exactly once. */
+export class Steering {
+  private turns = 0;
+  private held: Dir = 0;
+  private from = 0;
+  private start = 0;
+  private duration = 0;
+
+  reset(direction: Dir): void {
+    this.turns = CARDINAL.indexOf(direction || 2);
+    this.held = 0;
+    this.duration = 0;
+  }
+
+  get facing(): Dir {
+    return CARDINAL[this.turns & 3];
+  }
+
+  angle(time: number): number {
+    const t = this.duration ? Math.max(0, Math.min(1, (time - this.start) / this.duration)) : 1;
+    return (this.from + (this.turns - this.from) * t * t * (3 - 2 * t)) * QUARTER;
+  }
+
+  read(raw: PlayerInput, p: Player, time: number, speed: number): PlayerInput {
+    if (!p.alive || p.flying) {
+      this.held = 0;
+      return raw; // the wall and the plane have their own controls
+    }
+    const { dir, a, b } = raw;
+    // The rules reverse walking themselves, after counting down one tick. Only turns are local.
+    const flipped = p.scrambleTicks > 1;
+    if (dir !== this.held && dir >= 2) {
+      this.from = this.angle(time) / QUARTER;
+      this.turns += dir === 2 ? 2 : (dir === 4 ? 1 : -1) * (flipped ? -1 : 1);
+      this.start = time;
+      this.duration = TURN_SECONDS * 100 / speed;
+    }
+    this.held = dir;
+    let walk: Dir = dir === 1 ? this.facing : 0;
+    // There is no separate aim in a walking input. The rules read facing *after* walking, so on a fresh
+    // throw only, ask for that direction if the last walk didn't already set it. Never edit the player.
+    if (b && !p.prevB && p.carrying && p.throwWait <= 1 && !p.bubbleTicks) {
+      walk = !walk && p.facing === this.facing ? 0 : flipped ? BACK[this.facing] : this.facing;
+    }
+    return { dir: walk, a, b };
+  }
+}
+
+/** Start looking down a clear lane, including for players starting against the bottom or right wall. */
+export function opening(w: World, p: Player): Dir {
+  let best = p.facing, far = -1;
+  for (const d of [p.facing, ...CARDINAL]) {
+    if (!d) continue;
+    let n = 0;
+    let x = Math.round(p.x) + DX[d], y = Math.round(p.y) + DY[d];
+    while (x >= 0 && x < w.w && w.tiles[y * w.w + x] === 0) {
+      n++;
+      x += DX[d];
+      y += DY[d];
+    }
+    if (n > far) { best = d; far = n; }
+  }
+  return best || 2;
+}
+
+/** The same sight line as the depth buffer for a name tag. Check each tile boundary, including grazing
+ * along an edge. A head can peek over a wall from the normal height, but lowering the eyes can hide it. */
+export function seesHead(w: World, x: number, y: number, z: number, px: number, py: number, top: number): boolean {
+  const dx = px - x, dy = py - y;
+  const length2 = dx * dx + dy * dy;
+  if (!length2) return false;
+  for (const group of [w.players, w.decoys]) for (const r of group) {
+    if (!r.alive || ('popped' in r && r.popped !== -1)) continue;
+    const u = ((r.x - x) * dx + (r.y - y) * dy) / length2;
+    if (!(u > 0 && u < 1) || length2 * u * u < 0.09 || length2 * (1-u) ** 2 < 0.09) continue;
+    const base = r.bubbleTicks ? FLOAT : 0;
+    const height = z + u * (top - z);
+    if (height > base && height < base + HEAD_TOP && (r.x - x - dx*u) ** 2 + (r.y - y - dy*u) ** 2 < 0.05) return false;
+  }
+  if (Math.min(z, top) > 1 && !w.falling.length && !w.train) return true;
+  let cx = Math.round(x), cy = Math.round(y);
+  const sx = Math.sign(dx), sy = Math.sign(dy);
+  let tx = dx ? (cx + sx * 0.5 - x) / dx : Infinity;
+  let ty = dy ? (cy + sy * 0.5 - y) / dy : Infinity;
+  const train = w.train, line = train && w.rails[train.line];
+  const span = train && trainSpan(w, train, w.tick);
+  while (Math.min(tx, ty) < 1) {
+    const t = Math.min(tx, ty);
+    if (tx === t) { cx += sx; tx += 1 / Math.abs(dx); }
+    if (ty === t) { cy += sy; ty += 1 / Math.abs(dy); }
+    const h = z + (top - z) * t;
+    const tile = w.tiles[cy * w.w + cx];
+    if (tile && h <= (tile === TNT ? 0.88 : 1)) return false;
+    if (line && span && (line.dir === 'h' ? cy : cx) === line.at) {
+      const u = line.dir === 'h' ? cx : cy;
+      if (u >= span[0] && u <= span[1] && h < 1.3) return false;
+    }
+    for (const f of w.falling) if (cx === f.cx && cy === f.cy) {
+      const bottom = fallHeight(f.landAt - w.tick);
+      if (h >= bottom && h < bottom + 1) return false;
+    }
+  }
+  return true;
+}
+
+export function fallHeight(left: number): number {
+  return 3.6 * (1 - (1 - left / FALL_TICKS) ** 2);
+}
+
+// One texture sheet, made when the map changes. Its upper half holds the game's own art, the lower half
+// the distant skyline. Inset the edges of each picture so filtering never pulls in a neighbouring tile.
+const SHEET = 1024, CELL = 128, SIDE = 124;
+const WHITE = 0, WALL = 1, BRICK = 2, FLOOR = 6, BARREL = 8, ICON = 9, FIRE = 23, SHADE = 29, HALO = 30, SHELL = 31;
+const kinds = Object.keys(ITEM_COLOR) as ItemKind[];
+const SKY: Record<MapId, [string, string, string]> = {
+  midnight: ['#070d27', '#624c99', '#151c3b'],
+  western: ['#29649b', '#ffd28c', '#aa5340'],
+  ice: ['#124877', '#c2f7ff', '#689bc0'],
+  factory: ['#101927', '#d3845b', '#303345'],
+  blackout: ['#020307', '#444456', '#101019'],
+};
+type Ctx = CanvasRenderingContext2D;
+
+function horizon(c: Ctx, map: MapId): void {
+  const [top, low, ridge] = SKY[map];
+  const sky = c.createLinearGradient(0, 570, 0, 1010);
+  sky.addColorStop(0, top);
+  sky.addColorStop(1, low);
+  c.fillStyle = sky;
+  c.fillRect(0, 512, SHEET, 512);
+  const city = map === 'midnight' || map === 'factory' || map === 'blackout';
+  if (map === 'midnight' || map === 'ice') {
+    for (let i = 0; i < 220; i++) {
+      c.fillStyle = i % 3 ? '#e7faffaa' : '#e7faff55';
+      c.fillRect((i * 137) % 1024, 534 + (i * i * 11) % 415, 1 + i % 2, 1 + i % 2);
+    }
+  }
+  if (map !== 'blackout') {
+    c.fillStyle = map === 'western' ? '#ffebae' : '#dcf6ff';
+    c.shadowColor = c.fillStyle;
+    c.shadowBlur = 42;
+    c.beginPath(); c.arc(282, 885, 34, 0, Math.PI * 2); c.fill();
+    c.shadowBlur = 0;
+  }
+  for (let layer = 0; layer < 2; layer++) {
+    c.globalAlpha = layer ? 1 : 0.48;
+    for (let i = 0; i < 32; i++) {
+      const h = 26 + ((i * 359 + i * i * 11 + layer * 71) % (layer ? 54 : 90));
+      const x = i * 32, y = 1024 - h;
+      c.fillStyle = ridge;
+      if (city) {
+        c.fillRect(x, y, 33, h);
+        if (map === 'factory' && i % 4 === 1) {
+          c.fillRect(x + 7, y - 46, 11, 47);
+          c.fillStyle = '#ff985e';
+          c.fillRect(x + 7, y - 46, 11, 4);
+        }
+        c.fillStyle = map === 'midnight' ? '#83d4ff' : '#ffca82';
+        for (let j = 0; j < 12; j++) if ((j * i + i) % 5 < 2) c.fillRect(x + 6 + j % 3 * 8, y + 7 + Math.floor(j / 3) * 10, 3, 3);
+      } else {
+        const mesa = map === 'western' ? 21 : 1;
+        c.beginPath(); c.moveTo(x - 65, 1024); c.lineTo(x - mesa, y); c.lineTo(x + mesa, y);
+        c.lineTo(x + 92, 1024); c.fill();
+        c.fillStyle = map === 'ice' ? '#d6fbff' : '#e19057';
+        c.beginPath(); c.moveTo(x - mesa, y); c.lineTo(x + mesa, y); c.lineTo(x + 31, y + h * 0.35); c.fill();
+      }
+    }
+  }
+  c.globalAlpha = 1;
+}
+
+/** One tinted quad per column, including its glow, sparks and white-hot core. Red holds the coloured
+ * fire and green holds the amount of white to mix into it. All six frames are made once per map. */
+function plume(c: Ctx, frame: number): void {
+  c.translate(62, 122);
+  const glow = c.createRadialGradient(0,-39,1,0,-39,61);
+  glow.addColorStop(0, '#ff0000cc');
+  glow.addColorStop(1, '#ff000000');
+  c.fillStyle = glow;
+  c.fillRect(-62, -120, 124, 122);
+  c.shadowBlur = 8;
+  c.shadowColor = '#ff0000';
+  for (let j = -3; j <= 3; j++) {
+    const x = j * 10, h = 106 - Math.abs(x) * 1.85 + 12 * Math.sin(j * 9 + frame * 4);
+    const lean = Math.cos(j + frame) * 14;
+    const fire = c.createLinearGradient(0, -h, 0, 0);
+    fire.addColorStop(0, '#ff0000bc');
+    fire.addColorStop(0.38, '#ff0000f2');
+    fire.addColorStop(1, j === 0 ? '#ffffff' : '#ffa9a9');
+    c.fillStyle = fire;
+    c.beginPath(); c.moveTo(x - 13, 0);
+    c.bezierCurveTo(x - 19, -h * 0.5, x + 12, -h * 0.52, x + lean, -h);
+    c.bezierCurveTo(x + 8, -h * 0.5, x + 18, -h * 0.53, x + 13, 0); c.fill();
+  }
+  c.shadowBlur = 0;
+  c.fillStyle = '#ff7979';
+  for (let i = 0; i < 16; i++) c.fillRect((i * 31 + frame * 7) % 106 - 53, -45 - (i * 17 + frame * 12) % 73, 2, 4);
+}
+
+function atlas(map: MapId): HTMLCanvasElement {
+  const sheet = document.createElement('canvas');
+  sheet.width = sheet.height = SHEET;
+  const c = sheet.getContext('2d')!;
+  horizon(c, map);
+  for (let i = 0; i < 32; i++) {
+    c.save();
+    c.translate(i % 8 * CELL + 2, Math.floor(i / 8) * CELL + 2);
+    c.beginPath(); c.rect(0, 0, SIDE, SIDE); c.clip();
+    c.fillStyle = '#fff';
+    if (i === WHITE) c.fillRect(0, 0, SIDE, SIDE);
+    else if (i < BARREL) {
+      c.fillStyle = SKY[map][2]; c.fillRect(0, 0, SIDE, SIDE);
+      if (i === WALL) drawHard(c, 0, 0, SIDE, map);
+      else if (i < FLOOR) drawSoft(c, 0, 0, SIDE, map, i - BRICK);
+      else {
+        drawFloor(c, i - FLOOR, 1, 0, 0, SIDE, map);
+        c.strokeStyle = '#b1d5ed22'; c.lineWidth = 3; c.strokeRect(0, 0, SIDE, SIDE);
+      }
+      // The base of each wall falls into shadow, with a narrow rim catching the sky.
+      const shade = c.createLinearGradient(0, 0, 0, SIDE);
+      if (i < FLOOR) {
+        shade.addColorStop(0, '#ffffff48');
+        shade.addColorStop(0.05, '#ffffff06');
+        shade.addColorStop(0.6, '#080d1a0a');
+        shade.addColorStop(1, '#03061386');
+      } else {
+        shade.addColorStop(0, '#080d1a28');
+        shade.addColorStop(0.5, '#ffffff08');
+        shade.addColorStop(1, '#080d1a28');
+      }
+      c.fillStyle = shade; c.fillRect(0, 0, SIDE, SIDE);
+    } else if (i === BARREL) {
+      c.fillStyle = '#831f1b'; c.fillRect(0, 0, SIDE, SIDE);
+      drawBarrel(c, 0, 0, SIDE);
+    } else if (i < FIRE) drawItemTile(c, kinds[i - ICON], 4, 4, SIDE - 8);
+    else if (i < SHADE) plume(c, i - FIRE);
+    else {
+      const g = c.createRadialGradient(62, 62, 0, 62, 62, 61);
+      g.addColorStop(0, i === SHELL ? '#ffffff00' : '#fff');
+      g.addColorStop(i === SHELL ? 0.94 : 0.56, i === SHELL ? '#ffffffbd' : '#ffffff66');
+      g.addColorStop(1, '#ffffff00');
+      c.fillStyle = g; c.fillRect(0, 0, SIDE, SIDE);
+    }
+    c.restore();
+  }
+  return sheet;
+}
+
+// Position, sheet coordinates, tint, opacity. Each batch reuses its storage and its WebGL buffer.
+const STRIDE = 9;
+const WHITE_INK = 0xffffff;
+/** The robot palette is hex. The same colours mixed for a zombie come back as rgb(r,g,b). */
+export function ink(s: string): number {
+  if (s[0] === '#') return parseInt(s.slice(1), 16);
+  const [r, g, b] = s.slice(4, -1).split(',').map(Number);
+  return r * 65536 + g * 256 + b;
+}
+class Batch {
+  data = new Float32Array(8192 * STRIDE);
+  used = 0;
+  buffer: WebGLBuffer;
+
+  constructor(gl: WebGLRenderingContext) {
+    this.buffer = gl.createBuffer()!;
+  }
+
+  point(x: number, y: number, z: number, u: number, v: number, color: number, light: number, alpha: number): void {
+    if (this.used === this.data.length) {
+      const next = new Float32Array(this.used * 2);
+      next.set(this.data);
+      this.data = next;
+    }
+    const a = this.data;
+    let i = this.used;
+    a[i++] = x; a[i++] = y; a[i++] = z;
+    a[i++] = u / SHEET; a[i++] = v / SHEET;
+    a[i++] = (color >> 16) * light / 255;
+    a[i++] = ((color >> 8) & 255) * light / 255;
+    a[i++] = (color & 255) * light / 255;
+    a[i++] = alpha;
+    this.used = i;
+  }
+
+  /** Starting at bottom left, across by (dx,dy), then up by dz (or back along the floor by bx,by). */
+  face(x: number, y: number, z: number, dx: number, dy: number, dz: number, tile: number, color = WHITE_INK, light = 1, alpha = 1, bx = 0, by = 0): void {
+    const u = tile % 8 * CELL + 3, v = Math.floor(tile / 8) * CELL + 3, end = SIDE - 2;
+    this.point(x, y, z, u, v + end, color, light, alpha);
+    this.point(x + dx, y + dy, z, u + end, v + end, color, light, alpha);
+    this.point(x + dx + bx, y + dy + by, z + dz, u + end, v, color, light, alpha);
+    this.point(x, y, z, u, v + end, color, light, alpha);
+    this.point(x + dx + bx, y + dy + by, z + dz, u + end, v, color, light, alpha);
+    this.point(x + bx, y + by, z + dz, u, v, color, light, alpha);
+  }
+
+  flat(x: number, y: number, z: number, w: number, h: number, tile: number, color = WHITE_INK, light = 1, alpha = 1): void {
+    this.face(x - w / 2, y + h / 2, z, w, 0, 0, tile, color, light, alpha, 0, -h);
+  }
+
+  box(x: number, y: number, z: number, w: number, d: number, h: number, color: number, tile = WHITE, sides = 15): void {
+    const l = x - w / 2, r = x + w / 2, f = y - d / 2, b = y + d / 2;
+    if (sides & 1) this.face(r, f, z, -w, 0, h, tile, color, 0.98);
+    if (sides & 2) this.face(r, b, z, 0, -d, h, tile, color, 0.68);
+    if (sides & 4) this.face(l, b, z, w, 0, h, tile, color, 0.83);
+    if (sides & 8) this.face(l, f, z, 0, d, h, tile, color, 0.79);
+    this.flat(x, y, z + h, w, d, tile, color, 1.1);
+    if (z > 0.04) this.flat(x, y, z, w, d, tile, color, 0.49);
+  }
+
+  /** Low-poly iron ball. Shade each vertex so the highlight rolls over the surface. */
+  bomb(x: number, y: number, z: number, r: number, color: number, fuse: number): void {
+    const put = (i: number, j: number): void => {
+      const a = i * Math.PI / 5, b = j * Math.PI / 6;
+      const dx = Math.sin(b) * Math.cos(a), dy = Math.sin(b) * Math.sin(a), dz = Math.cos(b);
+      const lit = Math.max(0, dz * 0.8 - dx * 0.5 - dy * 0.3);
+      this.point(x + r * dx, y + r * dy, z + r * dz, 64, 64, 0x576581, 0.16 + lit * 0.6 + lit ** 12 * 1.65, 1);
+    };
+    for (let i = 0; i < 10; i++) for (let j = 0; j < 6; j++) {
+      put(i,j); put(i+1,j); put(i,j+1);
+      put(i,j+1); put(i+1,j); put(i+1,j+1);
+    }
+    this.box(x, y, z + r * 0.89, 0.23, 0.23, 0.09, color);
+    this.box(x, y, z + r + 0.04, 0.04, 0.04, fuse, 0xc59961);
+    this.box(x, y, z + r + fuse, 0.075, 0.075, 0.08, 0xffec92);
+  }
+}
+
+function scenery(b: Batch, w: World): void {
+  b.used = 0;
+  const breaking = new Set(w.burning.map(t => t.cy * w.w + t.cx));
+  const solid = (k: number): boolean => w.tiles[k] === HARD || (w.tiles[k] === SOFT && !breaking.has(k));
+  for (let k = 0; k < w.tiles.length; k++) {
+    const x = k % w.w, y = Math.floor(k / w.w), tile = w.tiles[k];
+    if (!solid(k)) b.flat(x, y, 0, 1, 1, FLOOR + ((x + y) & 1));
+    if (solid(k)) {
+      const mask = +!solid(k - w.w) + 2 * +!solid(k + 1) + 4 * +!solid(k + w.w) + 8 * +!solid(k - 1);
+      b.box(x, y, 0, 1, 1, 1, WHITE_INK, tile === HARD ? WALL : BRICK + softVariant(x, y), mask);
+    } else if (tile === TNT) b.box(x, y, 0, 0.8, 0.8, 0.88, WHITE_INK, BARREL);
+  }
+  for (const line of [...w.rails, ...w.belts]) {
+    const h = line.dir === 'h', belt = 'way' in line;
+    const len = (h ? w.w : w.h) - 2;
+    const strip = (along: number, across: number, z: number, l: number, d: number, color: number) =>
+      b.flat(h ? along : line.at + across, h ? line.at + across : along, z + (h ? 0 : 0.001), h ? l : d, h ? d : l, WHITE, color);
+    if (belt) strip((len + 1) / 2, 0, 0.003, len, 0.9, 0x192331);
+    else for (let i = 1; i <= len * 3; i++) strip(0.34 + i / 3, 0, 0.003, 0.14, 0.91, 0x784934);
+    for (const side of [-1,1]) strip((len + 1) / 2, side * (belt ? 0.43 : 0.29), 0.006, len, 0.065, 0xb9c9d5);
+  }
+  // A panorama on a distant ring, behind the outer wall. Two wraps per revolution.
+  const sky = (i: number, u: number, high: boolean): void => {
+    const a = i * Math.PI / 16;
+    b.point(w.w / 2 + 36 * Math.sin(a), w.h / 2 - 36 * Math.cos(a), high ? 51 : -1,
+      u, high ? 513 : 1023, WHITE_INK, 1, 1);
+  };
+  for (let i = 0; i < 32; i++) {
+    const u = (i % 16) * 64;
+    sky(i,u,false); sky(i+1,u+64,false); sky(i,u,true);
+    sky(i,u,true); sky(i+1,u+64,false); sky(i+1,u+64,true);
+  }
+}
+
+// Big with seven or eight players is 19 by 17 including the wall.
+const RES = 8, TILES = 20, GRID = RES * TILES;
+const VERTEX = `
+attribute vec3 pos;
+attribute vec2 uv;
+attribute vec4 tint;
+uniform vec3 eye;
+uniform vec4 axes;
+uniform vec2 lens;
+varying mediump vec2 tex, cell;
+varying lowp vec4 color;
+varying mediump float fog;
+void main() {
+  vec3 d = pos-eye;
+  float across = dot(d.xy, axes.xy);
+  float ahead = dot(d.xy, vec2(axes.y,-axes.x));
+  float depth = ahead*axes.z-d.z*axes.w;
+  float up = ahead*axes.w+d.z*axes.z;
+  gl_Position = vec4(across*lens.x, up*lens.y, 1.001*depth-0.07, depth);
+  tex = uv;
+  cell = (pos.xy+0.5)/${TILES}.0;
+  color = tint;
+  fog = uv.y>0.5 ? 0.0 : min(0.55, length(d.xy)*0.032);
+}`;
+
+const PIXEL = `
+precision mediump float;
+uniform sampler2D sheet, lightmap;
+uniform vec3 mist;
+uniform float daylight;
+varying mediump vec2 tex, cell;
+varying lowp vec4 color;
+varying mediump float fog;
+void main() {
+  vec4 art = texture2D(sheet, tex);
+  vec3 surface = color.a<0.0 ? mix(color.rgb,vec3(1.0),art.g) : art.rgb*color.rgb;
+  vec3 rgb = mix(surface,mist,fog);
+  if (daylight >= 0.0) rgb *= tex.y>0.5 ? vec3(daylight) : texture2D(lightmap,cell).rgb;
+  gl_FragColor = vec4(rgb, art.a*abs(color.a));
+}`;
+
+// Eight samples per tile. Paint each light into only its own footprint once, even in a long chain.
+// The fragment shader reads at most two textures, independent of how many bombs are burning.
+function illuminate(data: Uint8Array, w: World, sources: Light[], day: number): void {
+  const red = redFlash(w);
+  data.fill(Math.round(255 * day));
+  if (red) for (let i = 0; i < data.length; i += 4) data[i + 1] = data[i + 2] = day * 255 * (1 - 0.76 * red);
+  if (day === 1 && !red) return;
+  for (const l of sources) {
+    const cx = (l.x + 0.5) * RES - 0.5, cy = (l.y + 0.5) * RES - 0.5, r = l.r * RES;
+    for (let y = Math.max(0, Math.floor(cy - r)); y <= Math.min(GRID - 1, cy + r); y++) {
+      for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(GRID - 1, cx + r); x++) {
+        const k = (y * GRID + x) * 4;
+        const t = Math.min(255, (1 - ((x - cx) ** 2 + (y - cy) ** 2) / (r * r)) * 430);
+        if (t <= 0) continue;
+        data[k] = Math.max(data[k], l.green ? t * 0.3 : t);
+        data[k+1] = Math.max(data[k+1], l.red ? t * 0.22 : t);
+        data[k+2] = Math.max(data[k+2], l.red || l.green ? t * 0.18 : t * 0.93);
+      }
+    }
+  }
+}
+
+function program(gl: WebGLRenderingContext): WebGLProgram {
+  const p = gl.createProgram()!;
+  for (const [kind, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, PIXEL]] as const) {
+    const shader = gl.createShader(kind)!;
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    gl.attachShader(p, shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'WebGL unavailable');
+  gl.useProgram(p);
+  for (const [i, name] of ['sheet', 'lightmap'].entries()) {
+    gl.activeTexture(gl.TEXTURE0 + i);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.uniform1i(gl.getUniformLocation(p, name), i);
+  }
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, GRID, GRID, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.enable(gl.DEPTH_TEST);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  return p;
+}
+
+/** A helmet with a dark wraparound visor, two luminous eyes and a stripe on the back. */
+function robot(b: Batch, x: number, y: number, z: number, facing: Dir, walk: number, c: BotColor, crown: boolean): void {
+  const dx = DX[facing], dy = DY[facing], body = ink(c.body), glow = ink(c.glow);
+  const black = 0x111723;
+  const part = (across: number, ahead: number, bottom: number, width: number, depth: number, height: number, col: number) =>
+    b.box(x - dy * across + dx * ahead, y + dx * across + dy * ahead, z + bottom, dx ? depth : width, dx ? width : depth, height, col);
+  for (const side of [-1,1]) {
+    const step = 0.11 * side * Math.sin(walk);
+    part(side * 0.118, step, 0, 0.2, 0.26, 0.29, black);
+    part(side * 0.118, step + 0.03, 0.04, 0.21, 0.29, 0.114, body);
+    part(side * 0.281, -step, 0.32, 0.12, 0.22, 0.32, ink(c.dark));
+    part(side * 0.281, -step, 0.55, 0.15, 0.24, 0.13, body);
+  }
+  part(0, 0, 0.245, 0.35, 0.25, 0.52, black);
+  part(0, 0, 0.38, 0.42, 0.32, 0.3, body);
+  part(0, 0.17, 0.51, 0.12, 0.03, 0.07, glow);
+  part(0, 0, 0.72, 0.55, 0.48, 0.39, body);
+  part(0, 0, 1.11, 0.45, 0.39, HEAD_TOP - 1.11, ink(c.light));
+  part(0, 0.21, 0.79, 0.51, 0.11, 0.235, black);
+  part(0, -0.244, 0.92, 0.25, 0.018, 0.04, glow);
+  for (const s of [-1,1]) {
+    part(s * 0.108, 0.27, 0.865, 0.09, 0.02, 0.096, glow);
+    part(s * 0.283, 0, 0.825, 0.065, 0.19, 0.17, black);
+    if (crown) part(s * 0.13, 0, 1.15, 0.06, 0.19, 0.14, 0xffce49);
+  }
+  if (crown) part(0, 0, 1.15, 0.35, 0.2, 0.08, 0xffb134);
+}
+
+function machinery(b: Batch, w: World): void {
+  const tr = w.train;
+  if (tr && w.tick >= tr.warnAt && w.tick <= tr.exitAt) {
+    const line = w.rails[tr.line], h = line.dir === 'h', end = (h ? w.w : w.h) - 1.5;
+    const [back, front] = trainSpan(w, tr, w.tick);
+    const along = (u: number, v: number, z: number, len: number, width: number, height: number, color: number) =>
+      b.box(h ? u : line.at + v, h ? line.at + v : u, z, h ? len : width, h ? width : len, height, color);
+    for (const u of [0.53, end - 0.03]) {
+      for (const s of [-1,1]) along(u, s * 0.34, 0.77, 0.1, 0.19, 0.19, (w.tick % 24 < 12) === (s < 0) ? 0xff3223 : 0x550808);
+    }
+    let nose = tr.dir > 0 ? front : back;
+    for (const [i, len] of TRAIN_CARS.entries()) {
+      const tail = nose - tr.dir * len;
+      const lo = Math.max(0.5, Math.min(nose, tail)), hi = Math.min(end, Math.max(nose, tail));
+      if (hi > lo) {
+        const mid = (hi + lo) / 2;
+        along(mid, 0, 0.03, hi - lo, 0.9, 1.09, i === 0 ? 0xa52d20 : 0x2a4555);
+        along(mid, 0, 1.12, hi - lo, 0.96, 0.14, 0x1b2436);
+        for (const s of [-1,1]) along(mid, s * 0.454, 0.69, (hi - lo) * 0.77, 0.025, 0.31, 0xffdc89);
+        if (!i) {
+          along(mid, 0, 1.22, 0.23, 0.23, 0.39, 0x222735);
+          along(nose, 0, 0.65, 0.1, 0.24, 0.23, 0xffe391);
+        }
+      }
+      nose = tail - tr.dir * TRAIN_COUPLING;
+    }
+  }
+  for (const belt of w.belts) {
+    const h = belt.dir === 'h', len = (h ? w.w : w.h) - 2;
+    const warning = w.beltFlip > w.tick && w.beltFlip - w.tick <= BELT_WARN_TICKS;
+    const col = warning && w.tick % 20 < 10 ? 0xff921c : 0x6ddbea;
+    for (let i = 0; i < len; i++) {
+      const u = i + 0.5 + ((w.beltRun * belt.way % 1) + 1) % 1;
+      for (const side of [-1,1]) {
+        const a = belt.way * w.beltWay * -0.21, d = side * 0.29;
+        b.face(h ? u : belt.at, h ? belt.at : u, h ? 0.013 : 0.016, h ? a : d, h ? d : a, 0, WHITE, col, 1, 1, h ? 0.11 : 0, h ? 0 : 0.11);
+      }
+    }
+  }
+  for (const wire of w.wires) {
+    const h = wire.dir === 'h';
+    b.box(wire.cx, wire.cy, 0.28, h ? 1 : 0.025, h ? 0.025 : 1, 0.035, wire.armed ? 0xff3653 : 0xffc650);
+    for (const s of [-0.44,0.44]) b.box(wire.cx + (h ? s : 0), wire.cy + (h ? 0 : s), 0, 0.09, 0.09, 0.4, 0xce9566);
+  }
+  for (const gate of w.gates) if (w.tick >= gate.openAt - 2 * TICK_HZ) {
+    const dx = DX[gate.dir], dy = DY[gate.dir];
+    b.box(gate.cx + dx * 0.48, gate.cy + dy * 0.48, 0, dx ? 0.06 : 0.8, dy ? 0.06 : 0.8, 0.95, w.tick >= gate.openAt ? 0x213922 : 0x66fc49);
+    for (const s of [-1,1]) b.box(gate.cx + dy * s * 0.4 + dx * 0.51, gate.cy + dx * s * 0.4 + dy * 0.51, 0, 0.04, 0.04, 1.04, 0xa9ff42);
+  }
+}
+
+/** Low-pass the actual displayed samples in seconds, not frames. A respawn or a new spectator target snaps. */
+export class Follow {
+  x = 0;
+  y = 0;
+  z = 0;
+  last = -1;
+  id = -1;
+  track(id: number, time: number, x: number, y: number, z: number): void {
+    const jump = this.id !== id || Math.abs(x - this.x) + Math.abs(y - this.y) > 1.25;
+    const dt = Math.max(0, time - this.last);
+    const move = jump ? 1 : 1 - Math.exp(-dt / FOLLOW_SECONDS);
+    this.x += move * (x - this.x);
+    this.y += move * (y - this.y);
+    this.z += (jump ? 1 : 1 - Math.exp(-dt / 0.08)) * (z - this.z);
+    this.id = id;
+    this.last = time;
+  }
+}
+
+/** One WebGL surface under the existing transparent ghost layer, which now carries the visor.
+ * Only created if a player actually requests first person. No readbacks or canvas copies per frame. */
+export class FirstPerson {
+  readonly steering = new Steering();
+  private eye = new Follow();
+  private map?: MapId;
+  private ground?: number;
+  private sheet!: HTMLCanvasElement;
+  private built: Batch;
+  private live: Batch;
+  private fx: Batch;
+  private cols = new Uint8Array(GRID * GRID * 4);
+  private loc: Record<string, WebGLUniformLocation | null> = {};
+  private attrs: number[];
+  private angle = 0;
+  private cos = 1;
+  private sin = 0;
+  private tilt = 0;
+  private lens = 0;
+  private light: Light[] = [];
+
+  constructor(private gl: WebGLRenderingContext) {
+    const p = program(gl);
+    this.attrs = ['pos', 'uv', 'tint'].map(n => gl.getAttribLocation(p, n));
+    for (const i of this.attrs) gl.enableVertexAttribArray(i);
+    for (const k of ['eye', 'axes', 'lens', 'mist', 'daylight']) this.loc[k] = gl.getUniformLocation(p, k);
+    this.built = new Batch(gl);
+    this.live = new Batch(gl);
+    this.fx = new Batch(gl);
+  }
+
+  reset(w: World, me: Player): void {
+    this.steering.reset(opening(w, me));
+    this.eye.id = -1;
+    this.ground = undefined;
+  }
+
+  private draw(b: Batch, upload = true): void {
+    if (!b.used) return;
+    const g = this.gl;
+    g.bindBuffer(g.ARRAY_BUFFER, b.buffer);
+    if (upload) g.bufferData(g.ARRAY_BUFFER, b.data.subarray(0,b.used), b === this.built ? g.STATIC_DRAW : g.STREAM_DRAW);
+    g.vertexAttribPointer(this.attrs[0], 3, g.FLOAT, false, STRIDE * 4, 0);
+    g.vertexAttribPointer(this.attrs[1], 2, g.FLOAT, false, STRIDE * 4, 12);
+    g.vertexAttribPointer(this.attrs[2], 4, g.FLOAT, false, STRIDE * 4, 20);
+    g.drawArrays(g.TRIANGLES, 0, b.used / STRIDE);
+  }
+
+  frame(w: World, me: Player, map: MapId, prefs: Prefs, time: number, c: Ctx, width: number, height: number, name: (i: number) => string, crown: (i: number) => boolean): void {
+    const g = this.gl;
+    if (g.isContextLost()) throw new Error('WebGL context lost');
+    const angel = me.angel && w.tick >= me.angelFrom;
+    const p = me.alive || angel ? me : w.players.find(r => r.alive && !r.zombie) ?? me;
+    const at = angel ? perimeterAt(w, me.angelS) : p;
+    const floating = p.bubbleTicks > 0;
+    this.eye.track(p.id, time, at.x, at.y, angel ? 2.35 : floating ? FLOAT + 1 : prefs.eyeHeight / 100);
+    const { x, y, z } = this.eye;
+    const dir = angel ? angelAim(w, me).dir : p.facing;
+    this.angle = angel && !dir ? Math.atan2(w.w / 2 - x, y - w.h / 2)
+      : angel || p !== me ? CARDINAL.indexOf(dir || 2) * QUARTER : this.steering.angle(time);
+    this.cos = Math.cos(this.angle);
+    this.sin = Math.sin(this.angle);
+    this.tilt = 0.22 + Math.max(0, z - 1.04) * 0.235;
+    this.lens = 1 / Math.tan(prefs.fov * Math.PI / 360);
+    g.viewport(0, 0, g.drawingBufferWidth, g.drawingBufferHeight);
+    g.uniform3f(this.loc.eye, x, y, z);
+    g.uniform4f(this.loc.axes, this.cos, this.sin, Math.cos(this.tilt), Math.sin(this.tilt));
+    g.uniform2f(this.loc.lens, this.lens, this.lens * width / height);
+    const day = flashLight(w);
+    g.uniform1f(this.loc.daylight, w.dark ? day : -1);
+    if (map !== this.map) {
+      this.sheet = atlas(map);
+      g.activeTexture(g.TEXTURE0);
+      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, this.sheet);
+      const fog = ink(SKY[map][1]);
+      g.uniform3f(this.loc.mist, (fog >> 16) / 255, ((fog >> 8) & 255) / 255, (fog & 255) / 255);
+      this.map = map;
+      this.ground = undefined;
+    }
+    this.light = w.dark ? lights(w) : [];
+    if (w.dark) {
+      illuminate(this.cols, w, this.light, day);
+      g.activeTexture(g.TEXTURE1);
+      g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, GRID, GRID, g.RGBA, g.UNSIGNED_BYTE, this.cols);
+    }
+    g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
+    const key = groundKey(w);
+    if (this.ground !== key) scenery(this.built, w);
+    // The static geometry has outward-facing sides and top faces. Dynamic solids may also be
+    // viewed from below (a falling block or a plane), and the two-sided effects face the eye.
+    g.enable(g.CULL_FACE);
+    this.draw(this.built, this.ground !== key);
+    g.disable(g.CULL_FACE);
+    this.ground = key;
+    this.live.used = this.fx.used = 0;
+    machinery(this.live, w);
+    this.objects(w, p, time, prefs, crown);
+    this.draw(this.live);
+    g.enable(g.BLEND);
+    g.depthMask(false);
+    this.draw(this.fx);
+    g.depthMask(true);
+    g.disable(g.BLEND);
+    this.visor(c, w, p, me, prefs, width, height, name);
+  }
+
+  private billboard(x: number, y: number, z: number, width: number, height: number, tile: number, color: number, alpha = 1, light = 1): void {
+    const dx = this.cos * width, dy = this.sin * width;
+    this.fx.face(x - dx / 2, y - dy / 2, z, dx, dy, height, tile, color, light, alpha);
+  }
+
+  private objects(w: World, p: Player, time: number, prefs: Prefs, crown: (i: number) => boolean): void {
+    const b = this.live, fx = this.fx;
+    for (const t of w.burning) {
+      const k = t.ttl / FLAME_TICKS;
+      b.box(t.cx, t.cy, 0, k, k, k * k, WHITE_INK, BRICK + softVariant(t.cx, t.cy));
+    }
+    for (const t of w.tntLit) this.billboard(t.cx, t.cy, -0.2, 1.55, 1.55, HALO, 0xff5f1e);
+    for (const f of w.falling) {
+      const z = fallHeight(f.landAt - w.tick);
+      const floor = w.tiles[f.cy * w.w + f.cx] ? 1.015 : 0.025;
+      fx.flat(f.cx, f.cy, floor, 1, 1, WHITE, 0x010208, 1, 0.85 - z * 0.08);
+      for (const s of [-0.43,0.43]) {
+        b.flat(f.cx + s, f.cy, floor + 0.003, 0.08, 0.94, WHITE, 0xff5234);
+        b.flat(f.cx, f.cy + s, floor + 0.003, 0.94, 0.08, WHITE, 0xff5234);
+      }
+      b.box(f.cx, f.cy, z, 1, 1, 1, WHITE_INK, WALL);
+      b.flat(f.cx, f.cy, z - 0.004, 0.98, 0.98, WHITE, 0xc92d17);
+    }
+    for (const it of w.items) {
+      fx.flat(it.cx, it.cy, 0.022, 0.88, 0.88, SHADE, 0, 1, 0.7);
+      this.billboard(it.cx, it.cy, 0.14 + Math.sin(time * 3 + it.cx) * 0.05, 0.61, 0.61, ICON + kinds.indexOf(it.kind), WHITE_INK);
+    }
+    for (const group of [w.players, w.decoys]) for (const r of group) {
+      if (r.flying > 0) {
+        const a = r.planeDir * 2 * Math.PI / TURN_STEPS;
+        const x = r.planeX, y = r.planeY;
+        const col = ink(colorById(r.colorId).body);
+        b.box(x, y, 2.85, 0.32, 0.32, 0.24, col);
+        for (let i = -3; i <= 3; i++) {
+          b.box(x + 0.16 * i * Math.cos(a), y + 0.16 * i * Math.sin(a), 2.86, 0.21, 0.21, 0.15, col);
+          b.box(x - 0.18 * i * Math.sin(a), y + 0.18 * i * Math.cos(a), 2.87, 0.23, 0.23, 0.07, WHITE_INK);
+        }
+      }
+      if (r === p) continue;
+      const angel = r.angel && w.tick >= r.angelFrom;
+      if (!r.alive && !angel || 'popped' in r && r.popped !== -1) continue;
+      const { x, y } = angel ? perimeterAt(w, r.angelS) : r;
+      const z = angel ? 1.24 : r.bubbleTicks ? FLOAT : 0;
+      const col = r.zombie ? hordeLook() : colorById(r.colorId);
+      fx.flat(x, y, 0.023, 0.95, 0.72, SHADE, 0, 1, 0.85);
+      robot(b, x, y, z, r.facing, r.moving ? r.walk : 0, col, crown(r.id));
+      if (r.bubbleTicks || r.shieldTicks || r.graceTicks || r.safeTicks || angel)
+        this.billboard(x, y, z - 0.1, 1.28, 1.48, SHELL, r.bubbleTicks ? 0x6ff2d6 : 0xffffff);
+    }
+    for (const z of w.horde) if (z.dead < 0) robot(b, z.x, z.y, 0, z.facing, z.walk, hordeLook(), false);
+    for (const group of [w.bombs, w.fakeBombs]) for (const bomb of group) {
+      if (bomb.state === 'held' && bomb.heldBy === p.id) continue;
+      const { x, y } = bomb;
+      const z = bomb.state === 'held' ? 1.56 : bomb.state === 'air'
+        ? 1.22 + 1.25 * Math.sin(Math.PI * bomb.flyT / (FLY_TICKS_PER_TILE * bomb.flyDist)) : 0.34;
+      const col = ink(colorById(w.players[bomb.owner]?.colorId).glow);
+      const pulse = Math.sin(time * (bomb.fuse < 35 ? 33 : 12));
+      const fuse = 0.06 + Math.min(0.18, bomb.fuse * 0.0014);
+      fx.flat(x, y, 0.026, 1, 1, SHADE, 0, 1, 0.95);
+      b.bomb(x, y, z, 0.33 + pulse * 0.022, col, fuse);
+      this.billboard(x, y, z + fuse, 0.72, 0.72, HALO, col, 0.85 + pulse * 0.15, 1.5);
+    }
+    for (const d of w.drops) b.bomb(d.x, d.y, 0.27 + d.t * 2.55 / DROP_TICKS, 0.25, ink(colorById(w.players[d.owner].colorId).glow), 0.08);
+    for (const flames of [w.flames, w.fakeFlames]) for (const f of flames) this.fire(w, f, time, prefs.orangeFire);
+  }
+
+  private fire(w: World, f: Flame, time: number, orange: boolean): void {
+    const { cx: x, cy: y } = f;
+    // Cull whole tiles first. In the air we look down, including at tiles directly under the eye.
+    const dx = x - this.eye.x, dy = y - this.eye.y, ahead = dx * this.sin - dy * this.cos;
+    if (ahead < -1.4 || Math.abs(dx * this.cos + dy * this.sin) > (ahead + this.eye.z * Math.sin(this.tilt)) / this.lens + 1.65) return;
+    const color = orange || f.tnt || !w.players[f.owner] ? 0xff7628 : ink(colorById(w.players[f.owner].colorId).glow);
+    const phase = time * 23 + 3 * x + y * 5;
+    const h = Math.min(1, f.ttl / 8) * (1.52 + 0.21 * Math.sin(phase) + (f.kind === 'c' ? 0.49 : 0));
+    const tile = FIRE + Math.floor(phase) % 6;
+    if (ahead > 0.4 || this.eye.z > 1.5) this.fx.flat(x, y, 0.032, 1.4, 1.4, HALO, color, 1.2, 0.75);
+    this.billboard(x, y, 0, 1.45, h, tile, color, -1, 1.12);
+  }
+
+  private visor(c: Ctx, w: World, p: Player, me: Player, prefs: Prefs, width: number, height: number, name: (i: number) => string): void {
+    const x0 = width / 2, y0 = height / 2;
+    const { x, y, z } = this.eye;
+    const plate = (left: number, top: number, width: number, height: number) => {
+      c.fillStyle = 'rgba(5,10,22,.8)';
+      c.beginPath(); c.roundRect(left, top, width, height, 7); c.fill();
+    };
+    const text = (s: string, x: number, y: number, color = '#fff', max = 120) => {
+      c.fillStyle = color;
+      c.fillText(s, x, y, max);
+    };
+    const icon = (kind: ItemKind, x: number, y: number) => {
+      const i = ICON + kinds.indexOf(kind);
+      c.drawImage(this.sheet, i % 8 * CELL, Math.floor(i / 8) * CELL, CELL, CELL, x, y, 19, 19);
+    };
+    c.save();
+    c.beginPath(); c.rect(0, 0, width, height); c.clip();
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = 'bold 12px system-ui';
+    const lit = (x: number, y: number) => !w.dark || isLit(w, x, y, this.light);
+    const labels: { x: number; y: number; half: number }[] = [];
+    const arrows: { x: number; y: number }[] = [];
+    const angle = this.angle / QUARTER;
+    const st = Math.sin(this.tilt), ct = Math.cos(this.tilt);
+    for (const group of [w.players, w.decoys]) for (const r of group) {
+      if (r === p || !r.alive || 'popped' in r && r.popped !== -1 || !lit(r.x, r.y)) continue;
+      const dx = r.x - x, dy = r.y - y;
+      const across = dx * this.cos + dy * this.sin;
+      const ahead = dx * this.sin - dy * this.cos;
+      const top = HEAD_TOP + (r.bubbleTicks ? FLOAT : 0);
+      const depth = ahead * ct - (top - z) * st;
+      const px = x0 + across * this.lens * x0 / depth;
+      const py = y0 - (ahead * st + (top - z) * ct) * this.lens * x0 / depth;
+      const col = r.zombie ? '#b8f66b' : colorById(r.colorId).glow;
+      if (depth > 0.04 && px > 0 && px < width && py > 0 && py < height && seesHead(w, x, y, z, r.x, r.y, top)) {
+        const label = name(r.id);
+        const half = Math.min(40, c.measureText(label).width / 2 + 5);
+        const lx = Math.max(half + 2, Math.min(width - half - 2, px));
+        let ly = py - 14;
+        for (let i = 0; i < labels.length && labels.some(l => Math.abs(l.x - lx) < half + l.half && Math.abs(l.y - ly) < 18); i++) ly -= 18;
+        if (ly < 11) ly = 11;
+        labels.push({ x: lx, y: ly, half });
+        plate(lx - half, ly - 9, half * 2, 17);
+        text(label, lx, ly, col, half * 2 - 8);
+      } else if (prefs.rivalArrows && !allies(r, p) && r.id !== p.id && Math.abs(across) + Math.abs(ahead) > 0.05) {
+        const side = across >= 0 ? 1 : -1;
+        let ax = side > 0 ? width - 13 : 13;
+        let ay = y0 - Math.cos(Math.atan2(across, ahead)) * height * 0.26;
+        const step = ay > y0 ? -18 : 18;
+        for (let i = 0; i < arrows.length && arrows.some(a => Math.abs(a.y - ay) < 17 && Math.abs(a.x - ax) < 17); i++) {
+          if (i % 4 === 3) { ax -= 18 * side; ay -= step * 3; }
+          else ay += step;
+        }
+        arrows.push({ x: ax, y: ay });
+        c.save(); c.translate(ax, ay); c.rotate(Math.atan2(across, ahead));
+        c.beginPath(); c.moveTo(0,-9); c.lineTo(7,6); c.lineTo(0,3); c.lineTo(-7,6); c.closePath();
+        c.strokeStyle = '#080e1d'; c.lineWidth = 3; c.stroke(); c.fillStyle = col; c.fill(); c.restore();
+      }
+    }
+    // A scrolling compass tape. Crosshair at the centre of the lens.
+    plate(x0 - 52, 7, 104, 23);
+    c.save();
+    c.beginPath(); c.rect(x0 - 50, 7, 100, 23); c.clip();
+    for (let i = Math.floor(angle * 4) - 6; i <= angle * 4 + 6; i++) {
+      const u = x0 + (i / 4 - angle) * 42;
+      if (i % 4 === 0) text('NESW'[(i / 4) & 3], u, 19, Math.abs(u - x0) < 15 ? '#ffd483' : '#aebfd8');
+      else { c.fillStyle = '#ffffff65'; c.fillRect(u, 17, 1, i % 2 ? 3 : 5); }
+    }
+    c.restore();
+    c.fillStyle = '#ffd483'; c.fillRect(x0 - 2, 28, 4, 2);
+    c.strokeStyle = '#ffffffc0'; c.lineWidth = 1.4;
+    c.beginPath();
+    for (const s of [-1,1]) {
+      c.moveTo(x0 + s * 3, y0); c.lineTo(x0 + s * 8, y0);
+      c.moveTo(x0, y0 + s * 3); c.lineTo(x0, y0 + s * 8);
+    }
+    c.stroke();
+    if (prefs.miniMap) {
+      const scale = Math.max(3, Math.floor(Math.min(width * 0.22, height * 0.28) / w.w));
+      const x1 = width - w.w * scale - 12;
+      plate(x1 - 5, 7, w.w * scale + 10, w.h * scale + 10);
+      c.save(); c.translate(x1, 12); c.scale(scale, scale);
+      for (let i = 0; i < w.tiles.length; i++) {
+        const cx = i % w.w, cy = Math.floor(i / w.w);
+        if (!lit(cx, cy)) continue;
+        c.fillStyle = ['#101525', '#758498', '#b87956', '#ff3945'][w.tiles[i]];
+        c.fillRect(cx, cy, 0.93, 0.93);
+      }
+      for (const flames of [w.flames,w.fakeFlames]) for (const f of flames) {
+        c.fillStyle = '#ff8b32'; c.fillRect(f.cx, f.cy, 1, 1);
+      }
+      for (const group of [w.bombs,w.fakeBombs]) for (const r of group) {
+        c.fillStyle = '#fff'; c.fillRect(r.x + 0.2, r.y + 0.2, 0.6, 0.6);
+      }
+      for (const group of [w.players,w.decoys]) for (const r of group) {
+        if (r === p || !r.alive || 'popped' in r && r.popped !== -1 || !lit(r.x, r.y)) continue;
+        c.fillStyle = colorById(r.colorId).glow;
+        c.beginPath(); c.arc(r.x + 0.5, r.y + 0.5, 0.56, 0, 2 * Math.PI); c.fill();
+      }
+      c.translate(x + 0.5,y + 0.5); c.rotate(this.angle);
+      c.fillStyle = '#fff'; c.beginPath(); c.moveTo(0,-1.05); c.lineTo(-0.76,0.84); c.lineTo(0,0.53); c.lineTo(0.76,0.84); c.fill();
+      c.restore();
+    }
+    const bottom = height - 22;
+    const kit: ItemKind[] = [];
+    if (p.canGrab) kit.push('grab');
+    if (p.canKick) kit.push('kick');
+    if (p.speed) kit.push('speed');
+    if (p.shieldTicks || p.graceTicks) kit.push('shield');
+    if (p.curseTicks) kit.push('curse');
+    if (p.laptop) kit.push('laptop');
+    if (p.wires) kit.push('wire');
+    if (p.clockTicks) kit.push('clock');
+    if (p.scrambleTicks) kit.push('scramble');
+    if (p.torchTicks) kit.push('torch');
+    if (p.bubbleTicks) kit.push('bubble');
+    const per = Math.max(1, Math.floor((width - 112) / 21));
+    plate(7, bottom - 14, 82 + 21 * Math.min(per, kit.length), 28);
+    icon('bomb', 12, bottom - 10);
+    text(String(Math.max(0, (p.angel ? ANGEL_BOMBS : p.bombsMax) - p.activeBombs)), 39, bottom);
+    icon('fire', 50, bottom - 10);
+    text(String(p.angel ? ANGEL_FIRE : p.fire), 77, bottom);
+    kit.forEach((kind, i) => icon(kind, 86 + i % per * 21, bottom - 10 - 22 * Math.floor(i / per)));
+    const underfoot = (b: World['bombs'][number]) => b.state === 'ground' && b.cx === Math.round(p.x) && b.cy === Math.round(p.y);
+    const own = p.carrying ? w.bombs.find(b => b.id === p.carrying) : w.bombs.find(underfoot) ?? w.fakeBombs.find(underfoot);
+    const danger = w.falling.some(f => f.cx === Math.round(x) && f.cy === Math.round(y));
+    const status = danger ? 'BLOCK ABOVE' : p !== me ? 'Watching ' + name(p.id) :
+      p.bubbleTicks ? 'Bubble ' + Math.ceil(p.bubbleTicks / TICK_HZ) + 's' :
+      p.angel ? 'Throw · ' + angelReach(w, angelAim(w, p).dir, p.angelHeld) :
+      own ? (p.carrying ? 'B · Throw ' : 'Bomb ') + (own.fuse / TICK_HZ).toFixed(1) + 's' : '';
+    if (status) {
+      const span = Math.min(146, c.measureText(status).width + 17);
+      plate(x0 - span / 2, bottom - 43, span, 23);
+      text(status, x0, bottom - 31, danger || own ? '#ffb27b' : '#c1f8ff');
+    }
+    c.restore();
+  }
+}

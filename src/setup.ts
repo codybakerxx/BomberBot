@@ -1153,7 +1153,20 @@ export const SHARPNESS = [
 /** The Sharpness a player has unless they pick another. */
 export const DEFAULT_SHARPNESS = 2;
 
+// Heights in hundredths of one block, horizontal field of view in degrees, turn speed in percent.
+export const CAMERA = {
+  eyeHeight: { min: 85, max: 200, normal: 104 },
+  fov: { min: 60, max: 100, normal: 75 },
+  turnSpeed: { min: 50, max: 200, normal: 100 },
+} as const;
+
 export interface Prefs {
+  firstPerson: boolean;
+  eyeHeight: number;
+  fov: number;
+  turnSpeed: number;
+  miniMap: boolean;
+  rivalArrows: boolean;
   soundOn: boolean;
   /** 0 to 100 */
   volume: number;
@@ -1184,7 +1197,11 @@ export interface Prefs {
 }
 
 export function defaultPrefs(): Prefs {
-  return { soundOn: true, volume: 80, muted: [], sharpness: DEFAULT_SHARPNESS, ghosts: true, orangeFire: false, calm: false, padShow: 100, keys: defaultKeys(), padKeys: defaultPad(), rumble: true, planeInverse: true };
+  return {
+    firstPerson: false, eyeHeight: CAMERA.eyeHeight.normal, fov: CAMERA.fov.normal,
+    turnSpeed: CAMERA.turnSpeed.normal, miniMap: false, rivalArrows: true,
+    soundOn: true, volume: 80, muted: [], sharpness: DEFAULT_SHARPNESS, ghosts: true, orangeFire: false, calm: false, padShow: 100, keys: defaultKeys(), padKeys: defaultPad(), rumble: true, planeInverse: true,
+  };
 }
 
 export function readPrefs(raw: unknown): Prefs {
@@ -1192,6 +1209,12 @@ export function readPrefs(raw: unknown): Prefs {
   if (!raw || typeof raw !== 'object') return d;
   const r = raw as Partial<Prefs>;
   return {
+    firstPerson: r.firstPerson === true,
+    eyeHeight: clampInt(r.eyeHeight, CAMERA.eyeHeight.min, CAMERA.eyeHeight.max, d.eyeHeight),
+    fov: clampInt(r.fov, CAMERA.fov.min, CAMERA.fov.max, d.fov),
+    turnSpeed: clampInt(r.turnSpeed, CAMERA.turnSpeed.min, CAMERA.turnSpeed.max, d.turnSpeed),
+    miniMap: r.miniMap === true,
+    rivalArrows: typeof r.rivalArrows === 'boolean' ? r.rivalArrows : d.rivalArrows,
     soundOn: typeof r.soundOn === 'boolean' ? r.soundOn : d.soundOn,
     volume: clampInt(r.volume, 0, 100, d.volume),
     muted: Array.isArray(r.muted) ? r.muted.filter((m) => SOUND_NAMES.some(([id]) => id === m)) : [],

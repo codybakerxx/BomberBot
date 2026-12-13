@@ -71,6 +71,26 @@ When a round ends, the result panel offers **Next round** and **Menu**. When som
 
 Keys in the menus: Tab moves between buttons, ← and → change the setting in focus, Q and E turn the pages, and Escape goes back one step (closes a question or a panel, leaves Settings, resumes from the menu, goes from the lobby to the title).
 
+## First person (test)
+
+On **Match**, under the map, use **View** to choose **First person (test)**. Hold the three bars during a round to switch back to **Top down** or adjust the camera. A tap still opens the menu. The view is saved on this device. In an online room each person chooses independently. On one shared screen the camera follows P1, and the other controllers keep their usual directions.
+
+| Setting | Range | Starts at |
+|---|---|---|
+| View | Top down or First person (test) | Top down |
+| Eye height | 85% to 200% of a block | 104% |
+| Field of view | 60° to 100° across | 75° |
+| Turn speed | 50% to 200% | 100% (0.15 s per turn) |
+| Mini-map | Off or on, north up | Off |
+| Rival arrows | Off or on | On |
+
+- Hold up on the pad, stick, W or ↑ to walk forward. Left and right turn a quarter turn per press or stroke. Down turns around. Let go between turns in the same direction. A scrambler reverses walking and swaps left and right.
+- A places a bomb. B keeps its usual jobs. A carried bomb goes along the lane the camera has turned to, even if the turn is still finishing on screen. When you turn without walking, throwing can take a small step. The rules set the robot's facing from a walk request immediately before they throw.
+- The compass shows which way you face. The lower left shows available bombs, range and the kit you hold. A countdown warns you about a bomb underfoot or in your hands. The optional map, names and arrows respect Blackout's darkness.
+- A bubble raises the camera for the ride. Flying the plane temporarily restores top down. An angel looks into the arena from the wall with the usual wall controls. While down you can watch a surviving robot. When you rise as a zombie or return with another life the camera comes back to you. The end of the round shows the usual overhead celebration.
+
+If WebGL is unavailable the game tells you and switches back to Top down.
+
 ## Flying the plane
 
 Holding a **laptop** (a power-up: see [GAME-RULES.md](GAME-RULES.md), Laptop), **B** is the laptop. The B button glows blue and says so: a laptop picture beside the B and **Fly plane** under it.

@@ -23,6 +23,7 @@ import './room.test';
 import './predict.test';
 import './push.test';
 import './friends.test';
+import './firstperson.test';
 import './page.test';
 
 console.log('all checks passed');
