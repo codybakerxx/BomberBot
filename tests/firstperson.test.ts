@@ -25,6 +25,8 @@ assert.equal(ink('#ffcc42'), 0xffcc42);
 assert.equal(ink('rgb(210,41,31)'), 0xd2291f);
 
 // The camera eases frame by frame, so run it at 60 frames a second up to a time.
+/** the map direction a camera angle in degrees looks down (0 north, clockwise) */
+const CARDINAL_OF = (d: number): Dir => ([1, 4, 2, 3] as Dir[])[(((Math.round(d / 90)) % 4) + 4) % 4];
 const run = (s: Steering, from: number, to: number, speed = 100) => {
   let a = s.angle(from, speed);
   for (let t = from + 1 / 60; t <= to + 1e-9; t += 1 / 60) a = s.angle(t, speed);
@@ -97,50 +99,69 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
   assert.deepEqual(s.read(press(4, true), p, 2), press(4, true));
 }
 
-// Turn as you walk: every direction walks at once, relative to the camera, and the camera follows.
+// Turn as you walk: left or right walks that way at once; held, the camera keeps turning, slowing at each 45°
+// mark (the owner's ask, 13 December 2026), and the next lane is walked once it has turned past half way to it.
 {
   const p = arena().players[0], s = new Steering();
   s.reset(1); // looking north
+  s.angle(0);
   assert.equal(s.read(press(1), p, 0).dir, 1);
-  assert.equal(s.read(press(4), p, 0).dir, 4); // right: walk east, and now face east
+  const deg = (a: number) => (a * 180) / Math.PI;
+  let t = 0, walk = 0;
+  const hold = (dir: Dir, until: number) => {
+    for (; t < until - 1e-9; ) {
+      t += 1 / 60;
+      walk = s.read(press(dir), p, t).dir;
+      s.angle(t);
+    }
+    return deg(s.angle(t));
+  };
+  walk = s.read(press(4), p, 0).dir;
+  assert.equal(walk, 4); // right: east at once
   assert.equal(s.facing, 4);
-  for (let i = 0; i < 20; i++) assert.equal(s.read(press(4), p, 0).dir, 4); // held: still east, no spin
-  assert.equal(s.read(press(1), p, 0).dir, 4); // up: on the way the camera looks
-  assert.equal(s.read(press(2), p, 0).dir, 3); // down: turn round and walk back west
-  assert.equal(s.facing, 3);
-  assert.equal(s.read(press(0), p, 0).dir, 0);
-  assert.equal(s.read(press(3), p, 0).dir, 2); // left of west is south
-  assert.equal(s.facing, 2);
-}
-
-// Turn as you walk: the camera glides round, starting gently and settling with no overshoot (the owner's ask).
-{
-  const p = arena().players[0], s = new Steering();
-  s.reset(1);
-  run(s, 0, 0.5);
-  s.read(press(4), p, 0.5); // walk east: the camera swings a quarter turn
-  const first = run(s, 0.5, 0.5 + 1 / 60);
-  assert.ok(first > 0 && first < 0.05, `a gentle start (${first})`);
-  let prev = first, most = first;
-  for (let t = 0.5 + 2 / 60; t < 2; t += 1 / 60) {
-    const a = s.angle(t);
-    assert.ok(a >= prev - 1e-9, 'never swings back');
-    most = Math.max(most, a);
-    prev = a;
+  // a steady turn, slower at 45° than between the marks
+  const rate = (from: number) => {
+    const a = new Steering();
+    a.reset(1);
+    a.angle(0);
+    a.read(press(4), p, 0);
+    run(a, 0, 1 / 60);
+    let ang = deg(a.angle(1 / 60)), at = 1 / 60;
+    while (ang < from) { at += 1 / 60; a.read(press(4), p, at); ang = deg(a.angle(at)); }
+    at += 1 / 60;
+    a.read(press(4), p, at);
+    return deg(a.angle(at)) - ang;
+  };
+  assert.ok(rate(43) < rate(20) * 0.6, `slows at 45° (${rate(43)} against ${rate(20)} a frame)`);
+  assert.ok(rate(88) < rate(65) * 0.6, 'and again at 90°');
+  let a = hold(4, 0.3);
+  assert.ok(a > 20 && a < 90, `turning (${a}°)`);
+  assert.equal(walk, 4);
+  a = hold(4, 1.2);
+  assert.ok(a > 135, `still turning, held (${a}°)`);
+  assert.equal(walk, 2); // past 135°: south
+  // let go: it carries on into the 45° mark ahead and stops there, without swinging back
+  const before = a;
+  a = hold(0, 3);
+  assert.equal(walk, 0);
+  assert.ok(Math.abs(a / 45 - Math.round(a / 45)) < 0.01 && a >= before - 10, `rests on a 45° mark (${a}°)`);
+  // down: turn round and walk back the way you look from
+  const facing = Math.round(a / 90) * 90;
+  walk = s.read(press(2), p, t).dir;
+  assert.equal(walk, CARDINAL_OF(facing + 180));
+  a = hold(2, 4.5);
+  assert.ok(Math.abs(a - (facing + 180)) < 0.5, `turned round (${a}°)`);
+  // left the other way
+  walk = s.read(press(3), p, t).dir;
+  assert.equal(walk, CARDINAL_OF(facing + 90));
+  // a faster Turn speed turns further in the same time
+  const slow = new Steering(), quick = new Steering();
+  for (const [st, sp] of [[slow, 100], [quick, 200]] as const) {
+    st.reset(1);
+    st.angle(0, sp);
+    for (let f = 1; f <= 15; f++) { st.read(press(4), p, f / 60); st.angle(f / 60, sp); }
   }
-  assert.ok(most <= Math.PI / 2 + 1e-6, 'no overshoot');
-  assert.ok(Math.abs(prev - Math.PI / 2) < 1e-3, 'settles facing east');
-  const half = new Steering();
-  half.reset(1);
-  half.angle(0);
-  half.read(press(4), p, 0);
-  const at = run(half, 0, 0.25);
-  assert.ok(at > 0.6 && at < 1.4, `most of the way round after a quarter second (${at})`);
-  const fast = new Steering();
-  fast.reset(1);
-  fast.angle(0);
-  fast.read(press(4), p, 0);
-  assert.ok(run(fast, 0, 0.25, 200) > at, 'a faster Turn speed swings round sooner');
+  assert.ok(quick.angle(0.25, 200) > slow.angle(0.25, 100) + 0.2, 'Turn speed counts');
 }
 
 // Drag to look: a drag turns the camera at once; past half way to the next lane, forward is that lane.
