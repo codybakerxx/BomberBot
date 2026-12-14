@@ -21,6 +21,12 @@ const STICK_ON = 0.42;
 const STICK_HOLD = 0.3;
 /** How much stronger the other direction must be to take over from the one held (so a diagonal does not flicker). */
 const STICK_SWITCH = 1.25;
+/**
+ * First person's joystick on the swipe pad: how far (CSS px) the thumb goes from where it came down to count as
+ * pushed all the way. Further than that, the middle is dragged along behind the thumb, so a thumb that comes
+ * back a little always means less, whatever it did before.
+ */
+export const STICK_REACH = 56;
 
 /** A key or button pressed while Settings waits for one. */
 export type Caught = { kind: 'key'; code: string } | { kind: 'pad'; button: number };
@@ -83,6 +89,8 @@ export class PadReader {
   aim: number | undefined = undefined;
   /** the right stick across, -1 to 1 (first person looks round with it) */
   rx = 0;
+  /** the left stick, or the D-pad as a unit length, right and down (first person reads it as a joystick); null if neither */
+  stick: [number, number] | null = null;
   private latchA = false;
   private latchB = false;
   /** the controller's name, as the browser gives it */
@@ -112,6 +120,8 @@ export class PadReader {
     // for a plane: the D-pad's eight ways, or the stick at any angle once it leans far enough
     const pads: Record<number, number> = { 1: PAD.UP, 2: PAD.DOWN, 3: PAD.LEFT, 4: PAD.RIGHT };
     this.aim = dpad ? aimOfDirs((d) => on(pads[d])) : Math.hypot(x, y) > STICK_ON ? aimOf(x, y) : undefined;
+    const px = (on(PAD.RIGHT) ? 1 : 0) - (on(PAD.LEFT) ? 1 : 0), py = (on(PAD.DOWN) ? 1 : 0) - (on(PAD.UP) ? 1 : 0);
+    this.stick = px || py ? [px / Math.hypot(px, py), py / Math.hypot(px, py)] : Math.hypot(x, y) > 0.08 ? [x, y] : null;
     const live = (b: number): boolean => on(b) && !this.ignore.has(b);
     const fresh = (b: number): boolean => live(b) && !this.was[b];
     this.a = keys.bomb.some(live);
@@ -136,6 +146,7 @@ export class PadReader {
     this.a = this.b = false;
     this.aim = undefined;
     this.rx = 0;
+    this.stick = null;
   }
   /** For a robot this controller drives: once per tick. */
   state(): PlayerInput {
@@ -170,6 +181,9 @@ export class Input {
   private keyA = false;
   private keyB = false;
   readonly pad = new SwipePad();
+  /** first person's joystick on the pad: where the thumb came down (dragged along behind it), and where it is */
+  private thumbFrom: [number, number] | null = null;
+  private thumbAt: [number, number] = [0, 0];
   private touchA = false;
   private touchB = false;
   // A flick or tap can begin and end between two game ticks. These remember it
@@ -322,6 +336,30 @@ export class Input {
   }
 
   /**
+   * First person (Turn as you walk and Zones) reads the controls as a joystick: right and down, about -1 to 1.
+   * A thumb on the pad counts from where it came down (STICK_REACH is all the way); else the keys held, all the
+   * way; else your controller's left stick or D-pad. Null while none of them is held. Only the camera's side of
+   * first person reads it: what is sent is still a map direction.
+   */
+  joystick(): [number, number] | null {
+    if (this.thumbFrom) return [(this.thumbAt[0] - this.thumbFrom[0]) / STICK_REACH, (this.thumbAt[1] - this.thumbFrom[1]) / STICK_REACH];
+    const x = (this.keyDirs.includes(4) ? 1 : 0) - (this.keyDirs.includes(3) ? 1 : 0);
+    const y = (this.keyDirs.includes(2) ? 1 : 0) - (this.keyDirs.includes(1) ? 1 : 0);
+    if (x || y) return [x / Math.hypot(x, y), y / Math.hypot(x, y)];
+    return this.mine()?.stick ?? null;
+  }
+
+  /** The thumb on the pad, for `joystick`: down, moved, lifted. */
+  private thumb(x: number, y: number, down?: boolean): void {
+    if (down) this.thumbFrom = [x, y];
+    const from = this.thumbFrom;
+    if (!from) return;
+    this.thumbAt = [x, y];
+    const dx = x - from[0], dy = y - from[1], d = Math.hypot(dx, dy);
+    if (d > STICK_REACH) this.thumbFrom = [x - (dx * STICK_REACH) / d, y - (dy * STICK_REACH) / d];
+  }
+
+  /**
    * Forget anything pressed before the round started (or before the menu closed). A and B count again only
    * once pressed afresh: a key held through it, or a finger the phone never said was lifted, would otherwise
    * read as a press on the round's first tick and drop a bomb.
@@ -398,6 +436,7 @@ export class Input {
       this.keyDirs = [];
       this.keyA = this.keyB = false;
       this.pad.release();
+      this.thumbFrom = null;
       this.touchA = this.touchB = false;
       this.reset();
     });
@@ -418,6 +457,7 @@ export class Input {
       pointer = id;
       waiting = null;
       pad.press(x, y, performance.now());
+      this.thumb(x, y, true);
       sync(0);
       zone.classList.add('on');
       try {
@@ -430,6 +470,7 @@ export class Input {
       if (pointer !== -1 && pointer !== keep) {
         pointer = -1;
         pad.release();
+        this.thumbFrom = null;
         sync(0);
         zone.classList.remove('on');
         if (waiting && waiting.id === keep) startStroke(waiting.id, waiting.x, waiting.y);
@@ -445,6 +486,7 @@ export class Input {
       }
       pointer = e.pointerId;
       pad.press(e.clientX, e.clientY, performance.now());
+      this.thumb(e.clientX, e.clientY, true);
       sync(0);
       zone.classList.add('on');
       try {
@@ -462,6 +504,7 @@ export class Input {
       const parts = e.getCoalescedEvents?.() ?? [];
       if (parts.length > 1) for (const part of parts) pad.move(part.clientX, part.clientY, now);
       else pad.move(e.clientX, e.clientY, now);
+      this.thumb(e.clientX, e.clientY);
       sync(before);
     });
     const end = (e: PointerEvent): void => {
@@ -469,6 +512,7 @@ export class Input {
       if (e.pointerId !== pointer) return;
       pointer = -1;
       pad.release();
+      this.thumbFrom = null;
       sync(0);
       zone.classList.remove('on');
     };

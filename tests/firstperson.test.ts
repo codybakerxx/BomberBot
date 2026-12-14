@@ -167,7 +167,9 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
   assert.equal(s.read(press(2), p, t).dir, BACK[ahead]); // down: backs up, no turning round
   const still = deg(s.angle(t));
   a = hold(press(2), t + 0.5);
-  assert.ok(Math.abs(a - still) < 1e-9, 'down does not turn');
+  // (backing up with no turn held only squares the view up with the lane, 14 December 2026: no spinning)
+  const laneAt = [1, 4, 2, 3].indexOf(ahead) * 90 + Math.round((still - [1, 4, 2, 3].indexOf(ahead) * 90) / 360) * 360;
+  assert.ok(Math.abs(a - laneAt) <= Math.abs(still - laneAt) + 1e-9 && Math.abs(a - still) < 46, `down does not turn, only squares up (${still}° to ${a}°)`);
   // a slant (a swipe up and to the left, two keys, a stick) walks and turns at once
   const look = deg(s.angle(t));
   const upLeft = { ...press(1), aim: aimOf(-1, -1) };
@@ -185,6 +187,63 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
     for (let f = 1; f <= 15; f++) { st.read(press(4), p, f / 60); st.angle(f / 60, sp); }
   }
   assert.ok(quick.angle(0.25, 200) > slow.angle(0.25, 100) + 0.2, 'Turn speed counts');
+}
+
+// Turn as you walk read as a joystick (the owner's report, 14 December 2026: twirling when he didn't mean to).
+// The thumb counts from where it came down: back near there does nothing, a drift while walking does not turn,
+// and a turn is only as quick as the thumb is far to the side.
+{
+  const p = arena().players[0], s = new Steering();
+  s.reset(1);
+  s.angle(0);
+  let t = 0;
+  const hold = (joy: [number, number] | null, seconds: number) => {
+    let walk: Dir = 0;
+    s.joy = joy;
+    for (const until = t + seconds; t < until - 1e-9; ) {
+      t += 1 / 60;
+      walk = s.read(press(joy ? 1 : 0), p, t).dir;
+      s.angle(t);
+    }
+    return walk;
+  };
+  // a thumb resting near where it came down: nothing at all
+  assert.equal(hold([0.15, 0.1], 1), 0);
+  assert.ok(Math.abs(s.angle(t)) < 1e-9, 'resting thumb: no turn');
+  // walking up with the thumb drifting a little to the side: walks, never turns
+  assert.equal(hold([0.22, -0.9], 1), 1);
+  assert.ok(Math.abs(s.angle(t)) < 1e-6, 'drift while walking: no turn');
+  // a little to the side turns slowly, all the way to the side quickly
+  let a0 = s.angle(t);
+  assert.equal(hold([0.55, 0], 1), 0);
+  const slow = s.angle(t) - a0;
+  hold(null, 1);
+  a0 = s.angle(t);
+  hold([1, 0], 1);
+  const quick = s.angle(t) - a0;
+  assert.ok(slow > 0.1 && quick > slow * 2, `turn as fast as the thumb is far (${slow.toFixed(2)} then ${quick.toFixed(2)})`);
+  // brought back to the middle: the turn coasts out at once, and stays out
+  hold([0.1, 0], 0.4);
+  const stopped = s.angle(t);
+  hold([0.1, 0], 1);
+  assert.ok(Math.abs(s.angle(t) - stopped) < 0.01, 'back in the middle: stopped');
+  // walking: clearly up starts it, and it keeps going a little short of that
+  hold(null, 0.1);
+  assert.equal(hold([0, -0.4], 0.1), 0);
+  assert.notEqual(hold([0, -0.6], 0.1), 0);
+  assert.notEqual(hold([0, -0.35], 0.1), 0);
+  assert.equal(hold([0, -0.2], 0.1), 0);
+  // walking straight on squares the view up with the lane being walked
+  hold(null, 0.1);
+  s.look(0.3, t);
+  const off = s.angle(t);
+  hold([0, -1], 3);
+  const laneAt = Math.round(off / (Math.PI / 2)) * (Math.PI / 2);
+  assert.ok(Math.abs(s.angle(t) - laneAt) < Math.abs(off - laneAt) * 0.1, `squares up (${off.toFixed(2)} to ${s.angle(t).toFixed(3)})`);
+  // Zones too: a thumb near the middle is in no zone
+  s.setStyle('zones');
+  assert.equal(hold([0.2, -0.1], 0.5), 0);
+  assert.equal(hold([0, -0.8], 0.2), s.facing);
 }
 
 // Zones (the owner's ask, 13 December 2026): Turn as you walk, but the pad is a joystick in eight zones of 45°.
@@ -293,7 +352,9 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
     assert.equal(s.read(point(90), p, t + 0.02).dir, CARDINAL_OF(deg(still)));
     assert.equal(s.read(point(0), p, t + 0.04).dir, CARDINAL_OF(deg(still)));
     hold(point(0), 0.3);
-    assert.ok(Math.abs(s.angle(t) - still) < 0.01, 'the flick turned nothing');
+    // (walking ahead with no turn only squares the view up with the lane, 14 December 2026)
+    const laneAt = Math.round(still / (Math.PI / 2)) * (Math.PI / 2);
+    assert.ok(Math.abs(s.angle(t) - laneAt) <= Math.abs(still - laneAt) + 0.01, 'the flick turned nothing');
   }
   // keys and a D-pad point eight ways, each straight at a zone's middle; a pad with no aim counts as four
   {
@@ -438,7 +499,19 @@ for (const flipped of [true, false]) {
   const eye = new Follow();
   eye.track(0, 0, 1, 1, 1.04);
   eye.track(0, 0.01, 1.1, 1, 3.7);
-  assert.ok(eye.x > 1 && eye.x < 1.1 && eye.z > 1.04 && eye.z < 3.7);
+  assert.ok(eye.x > 1 && eye.x <= 1.1 && eye.z > 1.04 && eye.z < 3.7);
+  // a walk drawn on a quick screen (a tick every other frame) moves the eye evenly, every frame (14 December 2026)
+  const walker = new Follow();
+  walker.track(0, 0, 1, 1, 1);
+  let at = 1;
+  const moves: number[] = [];
+  for (let f = 1, was = 1; f <= 12; f++) {
+    if (f % 2 === 0) at += 0.06;
+    walker.track(0, f / 120, at, 1, 1);
+    if (f > 2) moves.push(walker.x - was);
+    was = walker.x;
+  }
+  assert.ok(moves.every((m) => Math.abs(m - 0.03) < 1e-9), `even steps: ${moves.map((m) => m.toFixed(3))}`);
   eye.track(0, 0.02, 8, 1, 1.04);
   assert.equal(eye.x, 8);
   eye.track(1, 0.03, 8.5, 1, 1.04);

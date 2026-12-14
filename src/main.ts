@@ -820,6 +820,7 @@ function localInput(p: Player): PlayerInput {
   const fp = fpLive();
   if (!fp) return raw;
   fp.steering.setStyle(prefs.fpStyle);
+  fp.steering.joy = input.joystick();
   return fp.steering.read(raw, p, last / 1000);
 }
 
@@ -1017,10 +1018,11 @@ function render(time: number): void {
   // (online the drawn world runs a little ahead of the server's: a block that has landed in it is drawn in now)
   const w = shownWorld();
   clock = time;
-  // Keep the overhead game for flying and for the usual winner's dance. The scoreboard, chat, tips,
-  // touch targets and menus keep their own places in either view.
+  // Keep the overhead game for flying. Once the round is over first person stays, watching the winner (the
+  // owner's report, 14 December 2026: it jumped to top down). The scoreboard, chat, tips, touch targets and
+  // menus keep their own places in either view.
   let drewEyes = false;
-  if (fpLive() && first && !w.players[myIdx()].flying && !world.over) {
+  if (fpLive() && first && !w.players[myIdx()].flying) {
     gctx.setTransform(1, 0, 0, 1, 0, 0);
     gctx.clearRect(0, 0, ghosts.width, ghosts.height);
     const scale = density();

@@ -5,9 +5,9 @@
  */
 import {
   AIM_STEPS, BACK, DX, DY, HARD, SOFT, TNT, FALL_TICKS, FLY_TICKS_PER_TILE, FLAME_TICKS, DROP_TICKS,
-  TRAIN_CARS, TRAIN_COUPLING, BELT_WARN_TICKS, ANGEL_BOMBS, ANGEL_FIRE, TICK_HZ, TURN_STEPS,
+  TRAIN_CARS, TRAIN_COUPLING, BELT_WARN_TICKS, ANGEL_BOMBS, ANGEL_FIRE, TICK_HZ, TURN_STEPS, POOF_TICKS,
   allies, angelAim, angelReach, perimeterAt, trainSpan, flashLight, redFlash, lights, isLit,
-  type World, type Dir, type Player, type PlayerInput, type ItemKind, type Flame, type Light,
+  type World, type Decoy, type Dir, type Player, type PlayerInput, type ItemKind, type Flame, type Light,
 } from './sim';
 import {
   colorById, drawFloor, drawHard, drawSoft, drawBarrel, drawItemTile, ITEM_COLOR, hordeLook,
@@ -18,7 +18,6 @@ import { HEAD_TOP, RobotModels } from './robot3d';
 
 const CARDINAL: Dir[] = [1, 4, 2, 3];
 const QUARTER = Math.PI / 2;
-const FOLLOW_SECONDS = 0.024;
 const FLOAT = 2.7;
 /** How quickly the camera catches up with a turn, at Turn speed 100% (a quarter turn looks done in about 0.15 s). */
 const TURN_EASE = 0.045;
@@ -31,11 +30,26 @@ const GLIDE = 0.17;
  * marks, which felt choppy). It picks up speed over about RAMP seconds and, let go, coasts to a stop over about
  * COAST seconds, wherever that is: no snapping to a mark. */
 const SPIN_RATE = 3.2;
-/** Turn as you walk, read at a slant (a swipe, a stick or two keys): how far off straight counts as that way too
- * (about 25°: a plain sideways swipe only turns, a clear diagonal walks and turns). */
-const SLANT = 0.42;
 const RAMP = 0.08;
 const COAST = 0.08;
+/**
+ * Turn as you walk and Zones read the pad as a joystick (the owner's report, 14 December 2026: twirling when he
+ * didn't mean to). The swipe pad answers "which way did the thumb last move", so a thumb that slid a little back
+ * or sideways, then rested, held a turn for as long as it stayed down. Read as a joystick instead, the thumb counts
+ * from where it came down: back near there is nothing, and a turn is only as fast as the thumb is far to the side.
+ * Lengths are shares of a full push (input.ts STICK_REACH on the pad).
+ * - STICK_DEAD: the middle, where nothing happens.
+ * - TURN_DEAD: how far to the side before turning starts; it then eases up to full speed at a full push.
+ * - UPRIGHT: a thumb this close to straight up or down (in sideways per up) only walks: a drifting thumb does not turn.
+ * - WALK_ON, WALK_KEEP: how far up (or down) starts walking, and how far it may fall back before it stops.
+ */
+const STICK_DEAD = 0.25;
+const TURN_DEAD = 0.3;
+const UPRIGHT = 0.4;
+const WALK_ON = 0.45;
+const WALK_KEEP = 0.3;
+/** Walking ahead with no turn held, the camera squares up with the lane being walked, over about this many seconds. */
+const SQUARE_UP = 0.5;
 const SETTLE_AFTER = 0.45;
 const SETTLE_EASE = 0.12;
 /** A full stick, or a held key, turns this many radians a second at Turn speed 100%. */
@@ -55,6 +69,8 @@ const ZONE_TURN = [0, ZONE_SLANT_TURN, 1, ZONE_SLANT_TURN, 0, -ZONE_SLANT_TURN, 
 const ZONE_KEEP = 8;
 /** ...and stay there this long, in seconds (a thumb only passing through a zone does not set it off). */
 const ZONE_HOLD = 0.05;
+/** Zones: a thumb nearer the middle than this (a share of a full push) is in no zone (14 December 2026). */
+const ZONE_DEAD = 0.3;
 /** The four plain pad directions as an aim (AIM_STEPS steps clockwise from the screen's right), for a pad that gives no aim. */
 const AIM_OF_DIR: Record<number, number> = { 4: 0, 2: AIM_STEPS / 4, 3: AIM_STEPS / 2, 1: (AIM_STEPS * 3) / 4 };
 
@@ -108,6 +124,13 @@ export class Steering {
   private lookedAt = -Infinity;
   /** the right stick, -1 to 1, read each frame */
   stick = 0;
+  /** Turn as you walk and Zones: the joystick (input.ts `joystick`), set before each `read`. Left undefined, the
+   * pad's direction and aim stand in for it, at full push (the tests). */
+  joy: [number, number] | null | undefined = undefined;
+  /** turn as you walk: walking ahead (1), backing up (-1) or neither, for WALK_KEEP */
+  private going = 0;
+  /** turn as you walk and zones: walking with no turn held, so the camera squares up with the lane */
+  private squaring = false;
 
   reset(direction: Dir): void {
     this.base = CARDINAL.indexOf(direction || 2);
@@ -115,6 +138,8 @@ export class Steering {
     this.glance = 0;
     this.held = this.walking = this.muted = this.spin = this.turning = this.rate = 0;
     this.zone = this.nextZone = -1;
+    this.going = 0;
+    this.squaring = false;
     this.lookedAt = -Infinity;
   }
 
@@ -124,8 +149,17 @@ export class Steering {
     this.target += this.glance;
     this.glance = 0;
     this.base = Math.round(this.target / QUARTER);
-    this.held = this.walking = this.muted = this.turning = 0;
+    this.held = this.walking = this.muted = this.turning = this.going = 0;
     this.zone = this.nextZone = -1;
+    this.squaring = false;
+  }
+
+  /** The joystick, right and down (see `joy`), or null with nothing held. */
+  private joystick(raw: PlayerInput): [number, number] | null {
+    if (this.joy !== undefined) return this.joy;
+    if (!raw.dir) return null;
+    const at = ((raw.aim ?? AIM_OF_DIR[raw.dir]) / AIM_STEPS) * 2 * Math.PI; // (screen ways: 0 right, a quarter down)
+    return [Math.cos(at), Math.sin(at)];
   }
 
   /** The lane the camera counts as straight ahead. */
@@ -217,6 +251,9 @@ export class Steering {
       const d = this.rate * dt;
       this.target += d;
       this.shown += d;
+      // walking straight on, the view squares up with the lane walked, so ahead on the screen is ahead on the grid
+      if (this.squaring && !this.turning && time - this.lookedAt > SETTLE_AFTER)
+        this.target += (this.base * QUARTER - this.target) * (1 - Math.exp(-dt / SQUARE_UP));
     } else if (time - this.lookedAt > SETTLE_AFTER) {
       const k = 1 - Math.exp(-dt / SETTLE_EASE);
       if (this.glancing()) this.glance -= this.glance * k;
@@ -247,7 +284,8 @@ export class Steering {
 
   read(raw: PlayerInput, p: Player, time: number): PlayerInput {
     if (!p.alive || p.flying) {
-      this.held = this.walking = this.turning = 0;
+      this.held = this.walking = this.turning = this.going = 0;
+      this.squaring = false;
       this.zone = this.nextZone = -1;
       return raw; // the wall and the plane have their own controls
     }
@@ -281,21 +319,23 @@ export class Steering {
         break;
       case 'follow': {
         // The owner's design (13 December 2026): left and right turn on the spot, smoothly, for as long as they
-        // are held, and never walk; up walks the way you look and down backs up, still looking ahead. A diagonal
-        // (two keys, a stick or a swipe at a slant) walks and turns at once. Walking goes down the lane nearest
-        // where you look, so the robot stays on the grid.
-        let ahead = dir === 1 ? 1 : dir === 2 ? -1 : 0;
-        let side = dir === 4 ? 1 : dir === 3 ? -1 : 0;
-        if (dir && raw.aim !== undefined) {
-          const at = (raw.aim / AIM_STEPS) * 2 * Math.PI; // (screen ways: 0 right, a quarter down)
-          const fwd = -Math.sin(at), across = Math.cos(at);
-          ahead = fwd > SLANT ? 1 : fwd < -SLANT ? -1 : 0;
-          side = across > SLANT ? 1 : across < -SLANT ? -1 : 0;
+        // are held, and never walk; up walks the way you look and down backs up, still looking ahead. A slant
+        // walks and turns at once. Walking goes down the lane nearest where you look, so the robot stays on the
+        // grid. Read as a joystick (14 December 2026, see STICK_DEAD): how far to the side sets how fast it turns.
+        const [jx, jy] = this.joystick(raw) ?? [0, 0];
+        let side = 0, up = 0;
+        if (Math.hypot(jx, jy) >= STICK_DEAD) {
+          const t = Math.min(1, Math.max(0, (Math.abs(jx) - TURN_DEAD) / (1 - TURN_DEAD)));
+          if (Math.abs(jx) >= UPRIGHT * Math.abs(jy)) side = Math.sign(jx) * t * t * (3 - 2 * t);
+          up = -jy;
         }
+        const on = (way: number): number => (this.going === way ? WALK_KEEP : WALK_ON);
+        this.going = up > on(1) ? 1 : -up > on(-1) ? -1 : 0;
         this.turning = flipped ? -side : side;
+        this.squaring = this.going !== 0 && !side;
         const x = this.target / QUARTER;
         if (Math.abs(x - this.base) > LANE_SWITCH) this.base = Math.round(x);
-        walk = ahead > 0 ? this.facing : ahead < 0 ? lane(this.base + 2) : 0;
+        walk = this.going > 0 ? this.facing : this.going < 0 ? lane(this.base + 2) : 0;
         break;
       }
       case 'zones': {
@@ -304,10 +344,13 @@ export class Steering {
         // slants ahead walk and turn, back backs up still looking ahead, and the two slants back back up and
         // turn (the camera turns to the thumb's side, as in Turn as you walk, so right always looks right).
         // Nothing held is the dead middle: no walking, and a turn coasts to a stop.
-        const z = this.zoneAt(dir ? raw.aim ?? AIM_OF_DIR[dir] : undefined, time);
+        const j = this.joystick(raw);
+        const far = j && Math.hypot(j[0], j[1]) >= ZONE_DEAD;
+        const z = this.zoneAt(far ? ((Math.round((Math.atan2(j[1], j[0]) / (2 * Math.PI)) * AIM_STEPS) % AIM_STEPS) + AIM_STEPS) % AIM_STEPS : undefined, time);
         const ahead = z < 0 ? 0 : ZONE_WALK[z];
         const side = z < 0 ? 0 : ZONE_TURN[z];
         this.turning = flipped ? -side : side;
+        this.squaring = ahead !== 0 && !side;
         const x = this.target / QUARTER;
         if (Math.abs(x - this.base) > LANE_SWITCH) this.base = Math.round(x);
         walk = ahead > 0 ? this.facing : ahead < 0 ? lane(this.base + 2) : 0;
@@ -781,19 +824,45 @@ function machinery(b: Batch, w: World): void {
   }
 }
 
-/** Low-pass the actual displayed samples in seconds, not frames. A respawn or a new spectator target snaps. */
+/**
+ * Where the eye is. The rules move a robot in ticks (a sixtieth of a second) and the screen draws frames that
+ * never line up with them exactly: a frame with no tick, the next with two, or on a quick screen a tick every
+ * other frame. Read straight, the view judders as it walks (the owner's report, 14 December 2026: stuttering).
+ * So each new position is glided to over the time the last one took to come, starting from where the eye was
+ * drawn last frame: a steady walk is drawn exactly, and an uneven one evenly. A respawn or someone new to watch snaps.
+ */
 export class Follow {
   x = 0;
   y = 0;
   z = 0;
   last = -1;
   id = -1;
+  private fromX = 0;
+  private fromY = 0;
+  private toX = 0;
+  private toY = 0;
+  private from = 0;
+  private span = 1 / 60;
+  private changed = -1;
   track(id: number, time: number, x: number, y: number, z: number): void {
-    const jump = this.id !== id || Math.abs(x - this.x) + Math.abs(y - this.y) > 1.25;
+    const jump = this.id !== id || Math.abs(x - this.toX) + Math.abs(y - this.toY) > 1.25;
+    if (jump) {
+      this.fromX = this.toX = this.x = x;
+      this.fromY = this.toY = this.y = y;
+      this.from = this.changed = time;
+    } else if (x !== this.toX || y !== this.toY) {
+      this.span = Math.min(1 / 20, Math.max(1 / 240, time - this.changed));
+      this.fromX = this.x;
+      this.fromY = this.y;
+      this.toX = x;
+      this.toY = y;
+      this.from = this.last < 0 ? time : Math.min(time, this.last);
+      this.changed = time;
+    }
+    const k = this.span > 0 ? Math.min(1, Math.max(0, (time - this.from) / this.span)) : 1;
+    this.x = this.fromX + (this.toX - this.fromX) * k;
+    this.y = this.fromY + (this.toY - this.fromY) * k;
     const dt = Math.max(0, time - this.last);
-    const move = jump ? 1 : 1 - Math.exp(-dt / FOLLOW_SECONDS);
-    this.x += move * (x - this.x);
-    this.y += move * (y - this.y);
     this.z += (jump ? 1 : 1 - Math.exp(-dt / 0.08)) * (z - this.z);
     this.id = id;
     this.last = time;
@@ -823,6 +892,8 @@ export class FirstPerson {
   private tilt = 0;
   private lens = 0;
   private light: Light[] = [];
+  /** when you were knocked out (frame time), for the red glow; -1 while you are in the round */
+  private downAt = -1;
 
   constructor(private gl: WebGLRenderingContext) {
     const p = this.arena = program(gl);
@@ -839,6 +910,7 @@ export class FirstPerson {
     this.steering.reset(opening(w, me));
     this.eye.id = -1;
     this.ground = undefined;
+    this.downAt = -1;
   }
 
   private draw(b: Batch, upload = true): void {
@@ -856,7 +928,13 @@ export class FirstPerson {
     const g = this.gl;
     if (g.isContextLost()) throw new Error('WebGL context lost');
     const angel = me.angel && w.tick >= me.angelFrom;
-    const p = me.alive || angel ? me : w.players.find(r => r.alive && !r.zombie) ?? me;
+    // Knocked out, you watch someone still in: the round's winner once it is over (the owner's report, 14 December
+    // 2026: the view used to jump to top down for the result), else the first robot still standing.
+    const winner = w.over && w.over.winner >= 0 ? w.players[w.over.winner] : undefined;
+    const p = me.alive || angel ? me : winner?.alive ? winner : w.players.find(r => r.alive && !r.zombie) ?? me;
+    const down = !me.alive && !angel;
+    if (down && this.downAt < 0) this.downAt = time;
+    else if (!down) this.downAt = -1;
     const at = angel ? perimeterAt(w, me.angelS) : p;
     const floating = p.bubbleTicks > 0;
     this.eye.track(p.id, time, at.x, at.y, angel ? 2.35 : floating ? FLOAT + 1 : prefs.eyeHeight / 100);
@@ -910,6 +988,23 @@ export class FirstPerson {
     g.depthMask(true);
     g.disable(g.BLEND);
     this.visor(c, w, p, me, prefs, width, height, name);
+    if (this.downAt >= 0) this.hurt(c, width, height, time - this.downAt);
+  }
+
+  /**
+   * Knocked out (the owner's ask, 14 December 2026): the screen flashes red and fades to a red glow round its
+   * edges, which stays while you watch the rest of the round.
+   */
+  private hurt(c: Ctx, width: number, height: number, since: number): void {
+    const flash = Math.exp(-since / 0.4);
+    const x0 = width / 2, y0 = height / 2;
+    const glow = c.createRadialGradient(x0, y0, Math.min(x0, y0) * 0.35, x0, y0, Math.hypot(x0, y0));
+    glow.addColorStop(0, `rgba(255,24,32,${(0.38 * flash).toFixed(3)})`);
+    glow.addColorStop(1, `rgba(255,24,32,${(0.42 + 0.4 * flash).toFixed(3)})`);
+    c.save();
+    c.fillStyle = glow;
+    c.fillRect(0, 0, width, height);
+    c.restore();
   }
 
   private billboard(x: number, y: number, z: number, width: number, height: number, tile: number, color: number, alpha = 1, light = 1): void {
@@ -960,6 +1055,12 @@ export class FirstPerson {
         }
       }
       if (r === p) continue;
+      if ('popped' in r) {
+        // a decoy comes and goes in a puff of smoke, as top down (so a second robot of yours out of nowhere reads as one)
+        const d = r as Decoy;
+        const k = (w.tick - (d.popped >= 0 ? d.popped : d.born)) / POOF_TICKS;
+        if (k >= 0 && k < 1) this.billboard(r.x, r.y, 0.05 + 0.4 * k, 1.1 + 0.7 * k, 1.1 + 0.7 * k, HALO, 0xdfe3ee, (1 - k) * 0.9);
+      }
       const angel = r.angel && w.tick >= r.angelFrom;
       if (!r.alive && !angel || 'popped' in r && r.popped !== -1) continue;
       const { x, y } = angel ? perimeterAt(w, r.angelS) : r;
@@ -997,7 +1098,7 @@ export class FirstPerson {
     const h = Math.min(1, f.ttl / 8) * (1.52 + 0.21 * Math.sin(phase) + (f.kind === 'c' ? 0.49 : 0));
     const tile = FIRE + Math.floor(phase) % 6;
     if (ahead > 0.4 || this.eye.z > 1.5) this.fx.flat(x, y, 0.032, 1.4, 1.4, HALO, color, 1.2, 0.75);
-    this.billboard(x, y, 0, 1.45, h, tile, color, -1, 1.12);
+    this.billboard(x, y, 0, 1.15, h, tile, color, -1, 1.12); // (only a little wider than a tile, so a blast in the next lane does not poke out through the wall between)
   }
 
   private visor(c: Ctx, w: World, p: Player, me: Player, prefs: Prefs, width: number, height: number, name: (i: number) => string): void {
