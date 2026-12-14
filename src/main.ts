@@ -2167,6 +2167,7 @@ const PULL_HELP = [
   'The turn slows a little at each direction, and let go, it carries on into the next one.',
   'The turn stops for a moment at each direction, like a click, then carries on.',
   'Like Magnet + finish, but it only pulls toward a way you can actually walk from where you stand, so it catches openings and passes walls.',
+  'Like Magnet + finish, but the pull only catches the direction you are turning toward, so a turn starts freely and eases into the next direction.',
 ];
 function viewOptions(inMatch: boolean): Opt {
   const change = (): void => {

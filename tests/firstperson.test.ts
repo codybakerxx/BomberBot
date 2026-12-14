@@ -40,7 +40,7 @@ const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-7, `${a} d
   const saved = { ...d, firstPerson: true, fpStyle: 'swipe' as const, miniMap: true, rivalArrows: false, turnSpeed: 150, fov: 118, eyeHeight: 95, chase: true, chaseBack: 220, lanePull: 4 };
   assert.deepEqual(readPrefs(JSON.parse(JSON.stringify(saved))), saved);
   const bad = readPrefs({ firstPerson: 'true', fpStyle: 'fly', eyeHeight: -10, fov: 170, turnSpeed: 0, chase: 1, chaseBack: 9999, lanePull: 99 });
-  assert.deepEqual([bad.firstPerson, bad.fpStyle, bad.eyeHeight, bad.fov, bad.turnSpeed, bad.chase, bad.chaseBack, bad.lanePull], [false, 'follow', 85, 130, 50, false, 320, 7]);
+  assert.deepEqual([bad.firstPerson, bad.fpStyle, bad.eyeHeight, bad.fov, bad.turnSpeed, bad.chase, bad.chaseBack, bad.lanePull], [false, "follow", 85, 130, 50, false, 320, 8]);
   assert.deepEqual([d.chase, d.chaseBack, d.lanePull], [false, 160, 0]);
 }
 
@@ -284,10 +284,16 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
   assert.ok(Math.abs(turn(7, 0.3, () => true).end - 90) < 0.5, 'smart: on into an open way');
   assert.ok(Math.abs(turn(7, 0.3, d => d !== 4).end) < 0.5, 'smart: east walled, back to north');
   assert.ok(Math.abs(turn(7, 0.3, d => d === 2).end - turn(0, 0.3).end) < 15, 'smart: both walled, it stays near where let go');
+  // Catch: no stickiness leaving a lane, so a turn through two lanes is quicker than Magnet + finish, and it ends in a lane
+  {
+    const lanes = (k: number, hold: number) => turn(k, hold).end / 90;
+    assert.ok(Math.abs(lanes(8, 0.3) - 1) < 0.01 && Math.abs(lanes(8, 0.12)) < 0.01, 'catch: ends in a lane');
+    assert.ok(turn(8, 0.4).end > turn(5, 0.4).end - 0.5, 'catch: starts no slower than Magnet + finish');
+  }
   // the magnets slow a turn near a lane, the firm one more
   assert.ok(turn(3, 0.3).end < off.end - 2 && turn(4, 0.3).end < turn(3, 0.3).end - 2, 'magnets slow the turn off a lane');
   // every pull but the notch is as smooth as the plain turn: no sudden change of speed
-  for (const k of [0, 1, 2, 3, 4, 5, 7]) for (const hold of [0.1, 0.3, 0.45, 0.7]) {
+  for (const k of [0, 1, 2, 3, 4, 5, 7, 8]) for (const hold of [0.1, 0.3, 0.45, 0.7]) {
     const r = turn(k, hold);
     assert.ok(r.jerk < 70, `pull ${k}, held ${hold} s: smooth (${r.jerk.toFixed(0)}°/s in a frame)`);
   }

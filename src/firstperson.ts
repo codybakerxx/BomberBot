@@ -36,7 +36,7 @@ const GLIDE = 0.17;
  * COAST seconds, wherever that is: no snapping to a mark. */
 const SPIN_RATE = 3.2;
 /** A lane pull's glide into a lane after a turn is let go is on a softer spring than a turn, about this long. */
-const RELEASE_GLIDE = 0.3;
+const RELEASE_GLIDE = 0.22;
 const RAMP = 0.08;
 const COAST = 0.08;
 /**
@@ -99,8 +99,9 @@ const WAY_KEEP = 8;
  *   turned less than `window` degrees off the last one, when it goes back.
  * - notch: a held turn stops dead for this many seconds each time it reaches a lane, then carries on.
  * - open: the magnet and the let-go only pull toward a way the robot can walk from its square right now.
+ * - ahead: the magnet only catches a lane the turn is coming up to, never the one it is leaving, so a turn starts freely.
  */
-type Pull = { magnet: number; width: number; release: 'none' | 'settle' | 'finish'; window: number; notch: number; open?: boolean };
+type Pull = { magnet: number; width: number; release: 'none' | 'settle' | 'finish'; window: number; notch: number; open?: boolean; ahead?: boolean };
 export const PULLS: Pull[] = [
   { magnet: 0, width: 1, release: 'none', window: 0, notch: 0 },
   { magnet: 0, width: 1, release: 'settle', window: 30, notch: 0 },
@@ -109,7 +110,8 @@ export const PULLS: Pull[] = [
   { magnet: 0.55, width: 16, release: 'settle', window: 30, notch: 0 },
   { magnet: 0.4, width: 14, release: 'finish', window: 15, notch: 0 },
   { magnet: 0, width: 1, release: 'settle', window: 12, notch: 0.12 },
-  { magnet: 0.5, width: 14, release: 'finish', window: 15, notch: 0, open: true },
+  { magnet: 0.5, width: 14, release: 'finish', window: 15, notch: 0, open: true, ahead: true },
+  { magnet: 0.5, width: 14, release: 'finish', window: 15, notch: 0, ahead: true },
 ];
 /** Snap turns: a quick flick only turns; held this long (seconds) after the turn, you walk the new way. */
 const SNAP_WALK = 0.22;
@@ -345,10 +347,12 @@ export class Steering {
       if (!this.turning && Math.abs(this.rate) < 1e-3) this.rate = 0;
       let d = this.rate * dt;
       const open = (n: number): boolean => !pull.open || !this.opens || this.opens(CARDINAL[((n % 4) + 4) % 4]);
-      if (pull.magnet && this.turning && open(Math.round(this.target / QUARTER))) {
-        // the magnet: slower near a lane, on a smooth bell
-        const off = (this.target / QUARTER - Math.round(this.target / QUARTER)) * 90;
-        d *= 1 - pull.magnet * Math.exp(-((off / pull.width) ** 2));
+      const lane = Math.round(this.target / QUARTER);
+      if (pull.magnet && this.turning && open(lane)) {
+        // the magnet: slower near a lane, on a smooth bell (Catch: a narrow one on the side the turn is leaving by,
+        // so it lets go quickly but never with a jolt)
+        const off = (this.target / QUARTER - lane) * 90, leaving = off * this.turning > 0;
+        d *= 1 - pull.magnet * Math.exp(-((off / (pull.ahead && leaving ? pull.width / 3 : pull.width)) ** 2));
       }
       if (pull.notch && this.turning) {
         if (this.notchAt !== null && time < this.notchUntil) d = 0;

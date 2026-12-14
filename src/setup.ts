@@ -1170,7 +1170,7 @@ export const FP_STYLE_NAMES = ['Turn as you walk', 'Snap turns', 'Corner steerin
  * Turn as you walk's pull toward the four lanes (the owner's ask, 14 December 2026: the turn while moving, with a
  * slight magnetic lock to the next turn, subtle; variations to test). Index into these (firstperson.ts `PULLS`).
  */
-export const LANE_PULL_NAMES = ['Off', 'Settle', 'Finish the turn', 'Gentle magnet', 'Firm magnet', 'Magnet + finish', 'Notch', 'Smart magnet'];
+export const LANE_PULL_NAMES = ['Off', 'Settle', 'Finish the turn', 'Gentle magnet', 'Firm magnet', 'Magnet + finish', 'Notch', 'Smart magnet', 'Catch'];
 
 export interface Prefs {
   firstPerson: boolean;
