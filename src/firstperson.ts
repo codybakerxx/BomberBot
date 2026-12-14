@@ -71,6 +71,18 @@ const ZONE_KEEP = 8;
 const ZONE_HOLD = 0.05;
 /** Zones: a thumb nearer the middle than this (a share of a full push) is in no zone (14 December 2026). */
 const ZONE_DEAD = 0.3;
+/**
+ * Snap turns and Corner steering (the owner's ask, 14 December 2026: another Turn as you walk that snaps the way
+ * you mean to go, down spinning round, and a third with a different take). Both read the same joystick and sort
+ * where the thumb points, in degrees from straight up, into ways: SNAP_WAYS for Snap turns (up, a side, down),
+ * CORNER_WAYS for Corner steering (up, a lean, a side, down). A thumb has to be WAY_KEEP degrees past a border
+ * before the way changes, so one resting on a border does not flick between two.
+ */
+const SNAP_WAYS = [45, 135];
+const CORNER_WAYS = [25, 65, 135];
+const WAY_KEEP = 8;
+/** Snap turns: a quick flick only turns; held this long (seconds) after the turn, you walk the new way. */
+const SNAP_WALK = 0.22;
 /** The four plain pad directions as an aim (AIM_STEPS steps clockwise from the screen's right), for a pad that gives no aim. */
 const AIM_OF_DIR: Record<number, number> = { 4: 0, 2: AIM_STEPS / 4, 3: AIM_STEPS / 2, 1: (AIM_STEPS * 3) / 4 };
 
@@ -79,6 +91,9 @@ const AIM_OF_DIR: Record<number, number> = { 4: 0, 2: AIM_STEPS / 4, 3: AIM_STEP
  * the four map directions; these only decide which one your pad, keys or stick ask for.
  * - follow: left and right turn on the spot, smoothly, while held; up walks ahead, down backs up; a diagonal
  *   does both.
+ * - snap: left and right swing the view a quarter turn, down turns round; held on, you walk the new way; up walks.
+ * - corner: up runs down the lane; up and to a side takes the next opening that side and the view turns with it;
+ *   a side alone turns a quarter turn on the spot, down turns round.
  * - zones: the pad as a joystick in eight zones of 45°: ahead walks, left and right turn on the spot, the slants
  *   between do both, back backs up. A zone counts only once the thumb is clearly inside it.
  * - look: drag the arena (or the right stick) to look; the pad moves forward, back and sideways from there.
@@ -131,6 +146,13 @@ export class Steering {
   private going = 0;
   /** turn as you walk and zones: walking with no turn held, so the camera squares up with the lane */
   private squaring = false;
+  /** snap turns and corner steering: the way the thumb is counted as pointing (`way`; null: none) and when it turned */
+  private wayHeld: number | null = null;
+  private turnedAt = -Infinity;
+  /** corner steering: the lane a lean asks for, and whether that corner has been taken (lean again for the next) */
+  private corner: Dir = 0;
+  private cornered = false;
+  private asking = false;
 
   reset(direction: Dir): void {
     this.base = CARDINAL.indexOf(direction || 2);
@@ -140,6 +162,9 @@ export class Steering {
     this.zone = this.nextZone = -1;
     this.going = 0;
     this.squaring = false;
+    this.wayHeld = null;
+    this.corner = 0;
+    this.cornered = this.asking = false;
     this.lookedAt = -Infinity;
   }
 
@@ -152,6 +177,9 @@ export class Steering {
     this.held = this.walking = this.muted = this.turning = this.going = 0;
     this.zone = this.nextZone = -1;
     this.squaring = false;
+    this.wayHeld = null;
+    this.corner = 0;
+    this.cornered = this.asking = false;
   }
 
   /** The joystick, right and down (see `joy`), or null with nothing held. */
@@ -162,6 +190,27 @@ export class Steering {
     return [Math.cos(at), Math.sin(at)];
   }
 
+  /**
+   * Snap turns and Corner steering: which way the thumb points, given `borders` in degrees from straight up. 0 is
+   * up, then 1, 2... past each border, signed to the right (+) or left (-); past the last border is down,
+   * unsigned. null in the dead middle.
+   */
+  private way(j: [number, number] | null, borders: number[]): number | null {
+    if (!j || Math.hypot(j[0], j[1]) < STICK_DEAD) return (this.wayHeld = null);
+    const a = (Math.atan2(j[0], -j[1]) * 180) / Math.PI, off = Math.abs(a);
+    let n = borders.filter((b) => off > b).length;
+    const last = borders.length;
+    const signed = (k: number): number => (k === 0 || k === last ? k : k * Math.sign(a));
+    const was = this.wayHeld;
+    if (was !== null) {
+      const k = Math.abs(was);
+      // stay in the way held while the thumb is within WAY_KEEP of its edge (and on the same side)
+      const lo = k === 0 ? -Infinity : borders[k - 1] - WAY_KEEP, hi = k === last ? Infinity : borders[k] + WAY_KEEP;
+      if (off >= lo && off <= hi && (k === 0 || k === last || Math.sign(was) === Math.sign(a))) n = k;
+    }
+    return (this.wayHeld = signed(n));
+  }
+
   /** The lane the camera counts as straight ahead. */
   get facing(): Dir {
     return lane(this.base);
@@ -170,6 +219,11 @@ export class Steering {
   /** Turn as you walk and Zones: a held turn spins the camera steadily, and it never settles into a lane. */
   private spinning(): boolean {
     return this.style === 'follow' || this.style === 'zones';
+  }
+
+  /** The styles whose camera glides on the spring (Snap turns and Corner steering turn by whole lanes, gliding). */
+  private springy(): boolean {
+    return this.spinning() || this.style === 'snap' || this.style === 'corner';
   }
 
   /**
@@ -260,7 +314,7 @@ export class Steering {
       else this.target += (this.base * QUARTER - this.target) * k;
     }
     const goal = this.target + this.glance;
-    if (this.spinning()) {
+    if (this.springy()) {
       // a critically damped spring: starts gently, swings and settles with no overshoot, whatever the frame rate
       const w = 2 / (GLIDE * 100 / speed), x = w * dt;
       const fade = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
@@ -336,6 +390,52 @@ export class Steering {
         const x = this.target / QUARTER;
         if (Math.abs(x - this.base) > LANE_SWITCH) this.base = Math.round(x);
         walk = this.going > 0 ? this.facing : this.going < 0 ? lane(this.base + 2) : 0;
+        break;
+      }
+      case 'snap': {
+        // The owner's ask (14 December 2026): snap the way you mean to go, down spins round. The view swings to
+        // the way pushed the moment the thumb gets there; a quick flick stops at that, held on, the robot walks it.
+        const was = this.wayHeld;
+        const w = this.way(this.joystick(raw), SNAP_WAYS);
+        if (w !== null && w !== was && w !== 0) {
+          const quarters = w === 2 ? 2 : flipped ? -w : w;
+          this.base = Math.round(this.target / QUARTER) + quarters;
+          this.target = this.base * QUARTER;
+          this.turnedAt = time;
+        }
+        if (w === 0) this.turnedAt = -Infinity;
+        walk = w === null ? 0 : w === 0 || time - this.turnedAt >= SNAP_WALK ? this.facing : 0;
+        break;
+      }
+      case 'corner': {
+        // Claude's take on the same ask (14 December 2026): steer like a car on rails. Up runs down the lane; a lean
+        // queues the next opening on that side and the rules' own lane turns take it (they keep running on until there
+        // is one); the view follows round the corner. One lean, one corner: lean again for the next.
+        const was = this.wayHeld;
+        const w = this.way(this.joystick(raw), CORNER_WAYS);
+        if (w !== null && w !== was) {
+          this.cornered = false;
+          this.corner = 0;
+          if (Math.abs(w) === 1) this.corner = lane(this.base + (flipped ? -w : w));
+          else if (w !== 0) {
+            const quarters = w === 3 ? 2 : flipped ? -Math.sign(w) : Math.sign(w);
+            this.base = Math.round(this.target / QUARTER) + quarters;
+            this.target = this.base * QUARTER;
+          }
+        }
+        if (this.corner && !this.cornered && p.moving && p.heading === this.corner) {
+          // round the corner: the view turns into the new lane
+          const d = (((CARDINAL.indexOf(this.corner) - this.base) % 4) + 4) % 4;
+          this.base += d === 3 ? -1 : d;
+          this.target = this.base * QUARTER;
+          this.cornered = true;
+        }
+        const ahead = w === 0 || (w !== null && Math.abs(w) === 1);
+        // the lean is asked of the rules only once running ahead, so a robot standing in a corridor sets off first
+        // (and once asked, it stays asked until taken: the rules may step back half a tile to an opening just passed)
+        if (Math.abs(w ?? 0) !== 1 || this.cornered) this.asking = false;
+        else if (p.moving && p.heading === this.facing) this.asking = true;
+        walk = !ahead ? 0 : this.asking ? this.corner : this.facing;
         break;
       }
       case 'zones': {

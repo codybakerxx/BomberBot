@@ -2143,6 +2143,8 @@ const chat = createChat($('chatBtn'), $('chatPanel'), (text) => {
 /** What each first-person control style does, for its info pop-up (the order of FP_STYLE_IDS). */
 const STYLE_HELP: Record<(typeof FP_STYLE_IDS)[number], string> = {
   follow: 'Left and right turn on the spot, smoothly, for as long as you hold them. Up walks the way you look, down backs up. A diagonal walks and turns. Drag the arena to look round.',
+  snap: 'Push left or right and the view swings a quarter turn that way, down turns you round. A quick flick only turns; keep holding and you walk the new way. Up walks the way you look.',
+  corner: 'Hold up to run down the lane. Lean your thumb up and to a side and you take the next opening on that side, and the view turns with you. Left or right alone turns a quarter turn on the spot, down turns round.',
   zones: 'The pad works like a joystick in eight zones. Up walks the way you look. Left and right turn on the spot. Up and to a side walks and turns. Down backs up. Move your thumb clearly into a zone to change.',
   look: 'Drag the arena to look round. Up walks where you look, down backs up, left and right step sideways.',
   swipe: 'A long quick swipe turns a quarter turn: across the arena, or across the pad. Swipe the arena down to turn round. Up walks where you look, left and right step sideways.',

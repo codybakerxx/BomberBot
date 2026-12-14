@@ -246,6 +246,95 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
   assert.equal(hold([0, -0.8], 0.2), s.facing);
 }
 
+// Snap turns (the owner's ask, 14 December 2026): snap the way you mean to go, down spins round.
+{
+  const p = arena().players[0];
+  const deg = (a: number) => (a * 180) / Math.PI;
+  const thumb = (x: number, y: number): [number, number] => [x, y];
+  /** from a fresh start looking north, hold the joystick for a time, then let go: what it walked, and the view */
+  const play = (style: 'snap' | 'corner', script: [[number, number] | null, number][]) => {
+    const s = new Steering();
+    s.setStyle(style);
+    s.reset(1);
+    s.angle(0);
+    const walks: Dir[] = [];
+    let t = 0;
+    for (const [joy, seconds] of script) {
+      s.joy = joy;
+      for (let f = 0; f < Math.round(seconds * 60); f++) {
+        t += 1 / 60;
+        walks.push(s.read(press(0), p, t).dir);
+        s.angle(t);
+      }
+    }
+    for (let f = 0; f < 60; f++) s.angle((t += 1 / 60));
+    return { walks, view: deg(s.angle(t + 1 / 60)), s };
+  };
+  // a quick flick right: a quarter turn, no step
+  {
+    const r = play('snap', [[thumb(1, 0), 0.1], [null, 0.2]]);
+    assert.ok(Math.abs(r.view - 90) < 1, `turned right (${r.view}°)`);
+    assert.ok(r.walks.every((d) => d === 0), 'a flick does not walk');
+    assert.equal(r.s.facing, 4);
+  }
+  // held right: turns, then walks east; a thumb resting on the border does not turn again
+  {
+    const r = play('snap', [[thumb(1, 0), 0.6], [thumb(0.72, -0.69), 0.4]]);
+    assert.ok(Math.abs(r.view - 90) < 1, `one quarter turn (${r.view}°)`);
+    assert.equal(r.walks[5], 0);
+    assert.equal(r.walks[30], 4, 'held on, walks the new way');
+  }
+  // down spins round
+  {
+    const r = play('snap', [[thumb(0, 1), 0.1], [null, 0.1]]);
+    assert.ok(Math.abs(Math.abs(r.view) - 180) < 1, `turned round (${r.view}°)`);
+    assert.equal(r.s.facing, 2);
+  }
+  // up walks ahead at once; the dead middle does nothing
+  {
+    const r = play('snap', [[thumb(0, -1), 0.1], [thumb(0.1, 0.1), 0.2]]);
+    assert.equal(r.walks[0], 1);
+    assert.equal(r.walks[r.walks.length - 1], 0);
+    assert.ok(Math.abs(r.view) < 1);
+  }
+  // Corner steering: a side alone turns on the spot, down turns round, up walks
+  {
+    const r = play('corner', [[thumb(-1, 0), 0.4]]);
+    assert.ok(Math.abs(r.view + 90) < 1, `turned left (${r.view}°)`);
+    assert.ok(r.walks.every((d) => d === 0));
+    assert.equal(play('corner', [[thumb(0, 1), 0.1]]).s.facing, 2);
+    assert.equal(play('corner', [[thumb(0, -1), 0.1]]).walks[0], 1);
+  }
+  // Corner steering in the rules: running east along the top row and leaning right takes the next opening down,
+  // the view follows round the corner, and still leaning, it does not turn again at the next one
+  {
+    const w = arena();
+    const me = w.players[0];
+    const s = new Steering();
+    s.setStyle('corner');
+    s.reset(4);
+    let t = 0;
+    const lean: [number, number] = [0.7, -0.7];
+    const tick = (joy: [number, number] | null) => {
+      t += 1 / 60;
+      s.joy = joy;
+      step(w, [s.read(press(0), me, t)]);
+      s.angle(t);
+    };
+    for (let i = 0; i < 10; i++) tick([0, -1]);
+    assert.equal(me.heading, 4);
+    for (let i = 0; i < 240 && (me.heading as Dir) !== 2; i++) tick(lean);
+    assert.equal(me.heading, 2, 'took the opening on the right');
+    assert.equal(Math.round(me.x) % 2, 1, 'down an open column');
+    tick(lean);
+    assert.equal(s.facing, 2, 'the view turned with it');
+    const x = me.x;
+    for (let i = 0; i < 120; i++) tick(lean);
+    assert.equal(me.x, x, 'one lean, one corner');
+    assert.ok(me.y > 2);
+  }
+}
+
 // Zones (the owner's ask, 13 December 2026): Turn as you walk, but the pad is a joystick in eight zones of 45°.
 {
   const p = arena().players[0];
