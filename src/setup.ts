@@ -1156,7 +1156,9 @@ export const DEFAULT_SHARPNESS = 2;
 // Heights in hundredths of one block, horizontal field of view in degrees, turn speed in percent.
 export const CAMERA = {
   eyeHeight: { min: 85, max: 200, normal: 104 },
-  fov: { min: 60, max: 100, normal: 75 },
+  fov: { min: 45, max: 130, normal: 75 },
+  /** Behind view: how far behind the robot the camera sits, in hundredths of a tile */
+  chaseBack: { min: 60, max: 320, normal: 160 },
   turnSpeed: { min: 50, max: 200, normal: 100 },
 } as const;
 
@@ -1164,8 +1166,19 @@ export const CAMERA = {
 export const FP_STYLE_IDS = ['follow', 'snap', 'corner', 'zones', 'look', 'swipe', 'map', 'tank'] as const;
 export const FP_STYLE_NAMES = ['Turn as you walk', 'Snap turns', 'Corner steering', 'Zones (joystick)', 'Drag to look', 'Swipe to turn', 'Map directions', 'Tank turns'];
 
+/**
+ * Turn as you walk's pull toward the four lanes (the owner's ask, 14 December 2026: the turn while moving, with a
+ * slight magnetic lock to the next turn, subtle; variations to test). Index into these (firstperson.ts `PULLS`).
+ */
+export const LANE_PULL_NAMES = ['Off', 'Settle', 'Finish the turn', 'Gentle magnet', 'Firm magnet', 'Magnet + finish', 'Notch'];
+
 export interface Prefs {
   firstPerson: boolean;
+  /** first person from behind and above the robot (the owner's ask, 14 December 2026: see more of the arena) */
+  chase: boolean;
+  chaseBack: number;
+  /** Turn as you walk's pull toward the lanes: an index into LANE_PULL_NAMES */
+  lanePull: number;
   /** how first person steers: one of FP_STYLE_IDS */
   fpStyle: (typeof FP_STYLE_IDS)[number];
   eyeHeight: number;
@@ -1204,7 +1217,7 @@ export interface Prefs {
 
 export function defaultPrefs(): Prefs {
   return {
-    firstPerson: false, fpStyle: 'follow', eyeHeight: CAMERA.eyeHeight.normal, fov: CAMERA.fov.normal,
+    firstPerson: false, chase: false, chaseBack: CAMERA.chaseBack.normal, lanePull: 0, fpStyle: 'follow', eyeHeight: CAMERA.eyeHeight.normal, fov: CAMERA.fov.normal,
     turnSpeed: CAMERA.turnSpeed.normal, miniMap: false, rivalArrows: true,
     soundOn: true, volume: 80, muted: [], sharpness: DEFAULT_SHARPNESS, ghosts: true, orangeFire: false, calm: false, padShow: 100, keys: defaultKeys(), padKeys: defaultPad(), rumble: true, planeInverse: true,
   };
@@ -1216,6 +1229,9 @@ export function readPrefs(raw: unknown): Prefs {
   const r = raw as Partial<Prefs>;
   return {
     firstPerson: r.firstPerson === true,
+    chase: r.chase === true,
+    chaseBack: clampInt(r.chaseBack, CAMERA.chaseBack.min, CAMERA.chaseBack.max, d.chaseBack),
+    lanePull: clampInt(r.lanePull, 0, LANE_PULL_NAMES.length - 1, d.lanePull),
     fpStyle: FP_STYLE_IDS.find((id) => id === r.fpStyle) ?? d.fpStyle,
     eyeHeight: clampInt(r.eyeHeight, CAMERA.eyeHeight.min, CAMERA.eyeHeight.max, d.eyeHeight),
     fov: clampInt(r.fov, CAMERA.fov.min, CAMERA.fov.max, d.fov),

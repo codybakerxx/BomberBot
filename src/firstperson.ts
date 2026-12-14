@@ -19,6 +19,9 @@ import { HEAD_TOP, RobotModels } from './robot3d';
 const CARDINAL: Dir[] = [1, 4, 2, 3];
 const QUARTER = Math.PI / 2;
 const FLOAT = 2.7;
+/** Behind: how much higher than the eye the camera sits, and how much more for each tile back. */
+const CHASE_RISE = 0.35;
+const CHASE_CLIMB = 0.35;
 /** How quickly the camera catches up with a turn, at Turn speed 100% (a quarter turn looks done in about 0.15 s). */
 const TURN_EASE = 0.045;
 /** After a drag or a stick lets go, how long before the camera eases back into the nearest lane, and how fast. */
@@ -30,6 +33,8 @@ const GLIDE = 0.17;
  * marks, which felt choppy). It picks up speed over about RAMP seconds and, let go, coasts to a stop over about
  * COAST seconds, wherever that is: no snapping to a mark. */
 const SPIN_RATE = 3.2;
+/** A lane pull's glide into a lane after a turn is let go is on a softer spring than a turn, about this long. */
+const RELEASE_GLIDE = 0.3;
 const RAMP = 0.08;
 const COAST = 0.08;
 /**
@@ -81,6 +86,27 @@ const ZONE_DEAD = 0.3;
 const SNAP_WAYS = [45, 135];
 const CORNER_WAYS = [25, 65, 135];
 const WAY_KEEP = 8;
+/**
+ * Turn as you walk's pull toward the four lanes (the owner's ask, 14 December 2026: the same turn while moving, with
+ * a slight magnetic lock to the next turn, subtle; as many variations as help him compare). In the order of setup.ts
+ * LANE_PULL_NAMES. Only the four lanes pull, never the 45° marks between (slowing there felt choppy, 13 December).
+ * - magnet: while a turn is held it slows by this share right at a lane, fading out over `width` degrees either
+ *   side (a smooth bell, so there is no step in the speed): the view seems to want to stay on a lane.
+ * - release: let go of the turn and the view glides into a lane: 'settle' the nearest one if it is within
+ *   `window` degrees (else it stays where it is); 'finish' the next lane the way it was turning, unless it had
+ *   turned less than `window` degrees off the last one, when it goes back.
+ * - notch: a held turn stops dead for this many seconds each time it reaches a lane, then carries on.
+ */
+type Pull = { magnet: number; width: number; release: 'none' | 'settle' | 'finish'; window: number; notch: number };
+export const PULLS: Pull[] = [
+  { magnet: 0, width: 1, release: 'none', window: 0, notch: 0 },
+  { magnet: 0, width: 1, release: 'settle', window: 30, notch: 0 },
+  { magnet: 0, width: 1, release: 'finish', window: 15, notch: 0 },
+  { magnet: 0.3, width: 12, release: 'settle', window: 20, notch: 0 },
+  { magnet: 0.55, width: 16, release: 'settle', window: 30, notch: 0 },
+  { magnet: 0.4, width: 14, release: 'finish', window: 15, notch: 0 },
+  { magnet: 0, width: 1, release: 'settle', window: 12, notch: 0.12 },
+];
 /** Snap turns: a quick flick only turns; held this long (seconds) after the turn, you walk the new way. */
 const SNAP_WALK = 0.22;
 /** The four plain pad directions as an aim (AIM_STEPS steps clockwise from the screen's right), for a pad that gives no aim. */
@@ -146,6 +172,14 @@ export class Steering {
   private going = 0;
   /** turn as you walk and zones: walking with no turn held, so the camera squares up with the lane */
   private squaring = false;
+  /** Turn as you walk and Zones: the pull toward the lanes, an index into PULLS (set from the settings each frame) */
+  pull = 0;
+  /** the turn held last frame (its sign), to know the moment it is let go; and a notch's lane and until when */
+  private wasTurning = 0;
+  private notchAt: number | null = null;
+  private notchUntil = 0;
+  /** gliding into a lane after letting go of a turn (the softer spring) */
+  private soft = false;
   /** snap turns and corner steering: the way the thumb is counted as pointing (`way`; null: none) and when it turned */
   private wayHeld: number | null = null;
   private turnedAt = -Infinity;
@@ -299,12 +333,55 @@ export class Steering {
     if (this.stick) this.look(this.stick * LOOK_RATE * (speed / 100) * dt, time);
     if (this.spinning()) {
       // turn as you walk: held, the turn eases up to a steady speed; let go, it coasts to a stop and stays there
+      const pull = PULLS[this.pull] ?? PULLS[0];
       const want = this.turning * SPIN_RATE * (speed / 100);
       this.rate += (want - this.rate) * (1 - Math.exp(-dt / (this.turning ? RAMP : COAST)));
       if (!this.turning && Math.abs(this.rate) < 1e-3) this.rate = 0;
-      const d = this.rate * dt;
+      let d = this.rate * dt;
+      if (pull.magnet && this.turning) {
+        // the magnet: slower near a lane, on a smooth bell
+        const off = (this.target / QUARTER - Math.round(this.target / QUARTER)) * 90;
+        d *= 1 - pull.magnet * Math.exp(-((off / pull.width) ** 2));
+      }
+      if (pull.notch && this.turning) {
+        if (this.notchAt !== null && time < this.notchUntil) d = 0;
+        else {
+          // crossing a lane this frame (not the one just notched, or the one the turn set off from): stop on it a moment
+          const a = this.target / QUARTER, b = a + d / QUARTER;
+          if (!this.wasTurning && Math.abs(a - Math.round(a)) < 1e-3) this.notchAt = Math.round(a);
+          let k = d > 0 ? Math.ceil(a - 1e-9) : Math.floor(a + 1e-9);
+          if (k === this.notchAt) k += Math.sign(d);
+          if (d && (d > 0 ? k <= b : k >= b)) {
+            d = k * QUARTER - this.target;
+            this.notchAt = k;
+            this.notchUntil = time + pull.notch;
+          }
+        }
+      }
+      if (!this.turning) this.notchAt = null;
       this.target += d;
       this.shown += d;
+      if (this.wasTurning && !this.turning && pull.release !== 'none') {
+        // let go: glide into a lane, carrying on with the speed it had (the spring takes it from here)
+        const at = this.target / QUARTER, near = Math.round(at), win = pull.window / 90;
+        let to: number | null = null;
+        if (pull.release === 'settle') to = Math.abs(at - near) <= win ? near : null;
+        else {
+          const s = Math.sign(this.wasTurning);
+          const next = s > 0 ? Math.ceil(at - 1e-6) : Math.floor(at + 1e-6);
+          to = Math.abs(at - (next - s)) < win ? next - s : next;
+        }
+        if (to !== null) {
+          this.soft = true;
+          this.shown -= d; // (the spring carries it on this frame, at the same speed)
+          this.spin += this.rate;
+          this.rate = 0;
+          this.target = to * QUARTER;
+          this.base = to;
+        }
+      }
+      if (this.turning) this.soft = false;
+      this.wasTurning = Math.sign(this.turning);
       // walking straight on, the view squares up with the lane walked, so ahead on the screen is ahead on the grid
       if (this.squaring && !this.turning && time - this.lookedAt > SETTLE_AFTER)
         this.target += (this.base * QUARTER - this.target) * (1 - Math.exp(-dt / SQUARE_UP));
@@ -316,7 +393,7 @@ export class Steering {
     const goal = this.target + this.glance;
     if (this.springy()) {
       // a critically damped spring: starts gently, swings and settles with no overshoot, whatever the frame rate
-      const w = 2 / (GLIDE * 100 / speed), x = w * dt;
+      const w = 2 / ((this.soft ? RELEASE_GLIDE : GLIDE) * 100 / speed), x = w * dt;
       const fade = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
       const off = this.shown - goal, push = (this.spin + w * off) * dt;
       this.spin = (this.spin - w * push) * fade;
@@ -974,6 +1051,9 @@ export class Follow {
 export class FirstPerson {
   readonly steering = new Steering();
   private eye = new Follow();
+  /** where the picture is drawn from: the eye, or behind and above it (Behind) */
+  private cam = { x: 0, y: 0, z: 0 };
+  private chasing = false;
   private map?: MapId;
   private ground?: number;
   private sheet!: HTMLCanvasElement;
@@ -1038,12 +1118,19 @@ export class FirstPerson {
     const at = angel ? perimeterAt(w, me.angelS) : p;
     const floating = p.bubbleTicks > 0;
     this.eye.track(p.id, time, at.x, at.y, angel ? 2.35 : floating ? FLOAT + 1 : prefs.eyeHeight / 100);
-    const { x, y, z } = this.eye;
     const dir = angel ? angelAim(w, me).dir : p.facing;
-    this.angle = angel && !dir ? Math.atan2(w.w / 2 - x, y - w.h / 2)
+    this.angle = angel && !dir ? Math.atan2(w.w / 2 - this.eye.x, this.eye.y - w.h / 2)
       : angel || p !== me ? CARDINAL.indexOf(dir || 2) * QUARTER : this.steering.angle(time, prefs.turnSpeed);
     this.cos = Math.cos(this.angle);
     this.sin = Math.sin(this.angle);
+    // Behind (the owner's ask, 14 December 2026: a camera further back, to see more of the arena): the eye moves back
+    // along the view and up, kept inside the outer wall, and your own robot is drawn.
+    const back = (this.chasing = prefs.chase && !angel) ? prefs.chaseBack / 100 : 0;
+    const cam = this.cam;
+    cam.x = Math.min(w.w - 1.5, Math.max(0.5, this.eye.x - this.sin * back));
+    cam.y = Math.min(w.h - 1.5, Math.max(0.5, this.eye.y + this.cos * back));
+    cam.z = this.eye.z + (back ? CHASE_RISE + back * CHASE_CLIMB : 0);
+    const { x, y, z } = cam;
     this.tilt = 0.22 + Math.max(0, z - 1.04) * 0.235;
     this.lens = 1 / Math.tan(prefs.fov * Math.PI / 360);
     g.viewport(0, 0, g.drawingBufferWidth, g.drawingBufferHeight);
@@ -1114,9 +1201,9 @@ export class FirstPerson {
 
   /** Cull a sphere around the whole robot, including its crown, before adding it to the shared mesh. */
   private robot(x: number, y: number, z: number, facing: Dir, walk: number | null, c: BotColor, crown: boolean, reach: number): void {
-    const dx = x - this.eye.x, dy = y - this.eye.y;
+    const dx = x - this.cam.x, dy = y - this.cam.y;
     const ahead = dx * this.sin - dy * this.cos, across = dx * this.cos + dy * this.sin;
-    const depth = ahead * Math.cos(this.tilt) + (this.eye.z - z - 0.62) * Math.sin(this.tilt);
+    const depth = ahead * Math.cos(this.tilt) + (this.cam.z - z - 0.62) * Math.sin(this.tilt);
     if (depth < -0.81 || Math.abs(across) * this.lens > depth + 0.81 * Math.hypot(1, this.lens)) return;
     this.models.add(x, y, z, DX[facing || 2], DY[facing || 2], walk, ink(c.body), crown, reach);
   }
@@ -1154,7 +1241,7 @@ export class FirstPerson {
           b.box(x - 0.18 * i * Math.sin(a), y + 0.18 * i * Math.cos(a), 2.87, 0.23, 0.23, 0.07, WHITE_INK);
         }
       }
-      if (r === p) continue;
+      if (r === p && !this.chasing) continue;
       if ('popped' in r) {
         // a decoy comes and goes in a puff of smoke, as top down (so a second robot of yours out of nowhere reads as one)
         const d = r as Decoy;
@@ -1191,19 +1278,19 @@ export class FirstPerson {
   private fire(w: World, f: Flame, time: number, orange: boolean): void {
     const { cx: x, cy: y } = f;
     // Cull whole tiles first. In the air we look down, including at tiles directly under the eye.
-    const dx = x - this.eye.x, dy = y - this.eye.y, ahead = dx * this.sin - dy * this.cos;
-    if (ahead < -1.4 || Math.abs(dx * this.cos + dy * this.sin) > (ahead + this.eye.z * Math.sin(this.tilt)) / this.lens + 1.65) return;
+    const dx = x - this.cam.x, dy = y - this.cam.y, ahead = dx * this.sin - dy * this.cos;
+    if (ahead < -1.4 || Math.abs(dx * this.cos + dy * this.sin) > (ahead + this.cam.z * Math.sin(this.tilt)) / this.lens + 1.65) return;
     const color = orange || f.tnt || !w.players[f.owner] ? 0xff7628 : ink(colorById(w.players[f.owner].colorId).glow);
     const phase = time * 23 + 3 * x + y * 5;
     const h = Math.min(1, f.ttl / 8) * (1.52 + 0.21 * Math.sin(phase) + (f.kind === 'c' ? 0.49 : 0));
     const tile = FIRE + Math.floor(phase) % 6;
-    if (ahead > 0.4 || this.eye.z > 1.5) this.fx.flat(x, y, 0.032, 1.4, 1.4, HALO, color, 1.2, 0.75);
+    if (ahead > 0.4 || this.cam.z > 1.5) this.fx.flat(x, y, 0.032, 1.4, 1.4, HALO, color, 1.2, 0.75);
     this.billboard(x, y, 0, 1.15, h, tile, color, -1, 1.12); // (only a little wider than a tile, so a blast in the next lane does not poke out through the wall between)
   }
 
   private visor(c: Ctx, w: World, p: Player, me: Player, prefs: Prefs, width: number, height: number, name: (i: number) => string): void {
     const x0 = width / 2, y0 = height / 2;
-    const { x, y, z } = this.eye;
+    const { x, y, z } = this.cam;
     const plate = (left: number, top: number, width: number, height: number) => {
       c.fillStyle = 'rgba(5,10,22,.8)';
       c.beginPath(); c.roundRect(left, top, width, height, 7); c.fill();
@@ -1301,7 +1388,7 @@ export class FirstPerson {
         c.fillStyle = colorById(r.colorId).glow;
         c.beginPath(); c.arc(r.x + 0.5, r.y + 0.5, 0.56, 0, 2 * Math.PI); c.fill();
       }
-      c.translate(x + 0.5,y + 0.5); c.rotate(this.angle);
+      c.translate(this.eye.x + 0.5, this.eye.y + 0.5); c.rotate(this.angle);
       c.fillStyle = '#fff'; c.beginPath(); c.moveTo(0,-1.05); c.lineTo(-0.76,0.84); c.lineTo(0,0.53); c.lineTo(0.76,0.84); c.fill();
       c.restore();
     }
@@ -1327,7 +1414,7 @@ export class FirstPerson {
     kit.forEach((kind, i) => icon(kind, 86 + i % per * 21, bottom - 10 - 22 * Math.floor(i / per)));
     const underfoot = (b: World['bombs'][number]) => b.state === 'ground' && b.cx === Math.round(p.x) && b.cy === Math.round(p.y);
     const own = p.carrying ? w.bombs.find(b => b.id === p.carrying) : w.bombs.find(underfoot) ?? w.fakeBombs.find(underfoot);
-    const danger = w.falling.some(f => f.cx === Math.round(x) && f.cy === Math.round(y));
+    const danger = w.falling.some(f => f.cx === Math.round(p.x) && f.cy === Math.round(p.y));
     const status = danger ? 'BLOCK ABOVE' : p !== me ? 'Watching ' + name(p.id) :
       p.bubbleTicks ? 'Bubble ' + Math.ceil(p.bubbleTicks / TICK_HZ) + 's' :
       p.angel ? 'Throw · ' + angelReach(w, angelAim(w, p).dir, p.angelHeld) :

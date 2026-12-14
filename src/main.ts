@@ -23,7 +23,7 @@ import { readDance, type DanceId } from './dances';
 import { createPadNav } from './padnav';
 import { PAD } from './bindings';
 import { createRemap } from './remap';
-import { CAMERA, FP_STYLE_IDS, FP_STYLE_NAMES, CpuSlot, Guest, ITEM_NAMES, MatchSetup, Prefs, SHARPNESS, SOUND_GROUPS, SOUND_NAMES, TEAMS, arenaOf, clockText, defaultPrefs, defaultSetup, load, readPrefs, readSetup, rollCpus, rollRules, save, wearsCrown, wholeTile, worldConfig } from './setup';
+import { CAMERA, FP_STYLE_IDS, FP_STYLE_NAMES, LANE_PULL_NAMES, CpuSlot, Guest, ITEM_NAMES, MatchSetup, Prefs, SHARPNESS, SOUND_GROUPS, SOUND_NAMES, TEAMS, arenaOf, clockText, defaultPrefs, defaultSetup, load, readPrefs, readSetup, rollCpus, rollRules, save, wearsCrown, wholeTile, worldConfig } from './setup';
 import { BOMB_ICON, Opt, answerConfirm, choice, confirmFirst, confirmOpen, group, closeInfo, heading, infoOpen, mount, note, slider, toggle, wireConfirm, wireFlash } from './ui';
 import { Hand, DEFAULT_SENS, OLD_SENS, SENS_DEG, SENS_MAX, STRAIGHT, sensTilt, standardAims } from './swipe';
 import { Online } from './online';
@@ -821,6 +821,7 @@ function localInput(p: Player): PlayerInput {
   if (!fp) return raw;
   fp.steering.setStyle(prefs.fpStyle);
   fp.steering.joy = input.joystick();
+  fp.steering.pull = prefs.lanePull;
   return fp.steering.read(raw, p, last / 1000);
 }
 
@@ -2151,6 +2152,16 @@ const STYLE_HELP: Record<(typeof FP_STYLE_IDS)[number], string> = {
   map: 'Directions work as in top down: up is always north. The camera looks the way you face. Drag the arena to glance round.',
   tank: 'Up walks forward. Left and right turn a quarter turn, down turns round. Let go between two turns the same way. Drag to glance round.',
 };
+/** What each lane pull does, for its info pop-up (the order of LANE_PULL_NAMES). */
+const PULL_HELP = [
+  'No pull: the view turns while you hold and stops wherever you let go.',
+  'Let go near a direction and the view glides the last bit into it.',
+  'Let go and the view carries on into the next direction you were turning toward (or back, if you had only just started).',
+  'The turn slows a little as it passes each direction, and lets go into it if close.',
+  'As Gentle magnet, but the pull is stronger.',
+  'The turn slows a little at each direction, and let go, it carries on into the next one.',
+  'The turn stops for a moment at each direction, like a click, then carries on.',
+];
 function viewOptions(inMatch: boolean): Opt {
   const change = (): void => {
     save('prefs', prefs);
@@ -2161,10 +2172,11 @@ function viewOptions(inMatch: boolean): Opt {
   const view = choice({
     label: 'View',
     hint: hint('First person is a test. Keys: Q and E turn. Controller: the right stick looks, LB and RB turn.'),
-    values: () => ['Top down', 'First person (test)'],
-    get: () => +prefs.firstPerson,
+    values: () => ['Top down', 'First person (test)', 'Behind (test)'],
+    get: () => (prefs.firstPerson ? (prefs.chase ? 2 : 1) : 0),
     set: (v) => {
       prefs.firstPerson = !!v;
+      prefs.chase = v === 2;
       firstRound = false;
       change();
     },
@@ -2185,13 +2197,27 @@ function viewOptions(inMatch: boolean): Opt {
     set: v => { prefs[key] = v; change(); },
     text: v => v + suffix,
   });
+  const pull = choice({
+    label: 'Lane pull',
+    hint: hint(() => PULL_HELP[prefs.lanePull] ?? ''),
+    values: () => LANE_PULL_NAMES,
+    get: () => prefs.lanePull,
+    set: (v) => {
+      prefs.lanePull = v;
+      change();
+    },
+  });
+  const back = tune('Camera back', 'chaseBack', '%', '100% is one block behind your robot. Further back sees more of the arena.');
   const rows = [
     style,
+    pull,
+    back,
     tune('Eye height', 'eyeHeight', '%', '100% is level with the tops of the blocks. Higher sees over them.'),
     tune('Field of view', 'fov', '°', 'How wide you see.'),
+    // (in the quick menu too: the owner's ask, 14 December 2026)
+    tune('Turn speed', 'turnSpeed', '%', 'How quickly the camera turns, and how far a drag looks.'),
   ];
   if (!inMatch) rows.push(
-    tune('Turn speed', 'turnSpeed', '%', 'How quickly the camera turns, and how far a drag looks.'),
     toggle({ label: 'Mini-map', hint: 'A small map of the arena in the corner, north up.', get: () => prefs.miniMap, set: v => { prefs.miniMap = v; change(); } }),
     toggle({ label: 'Rival arrows', hint: 'Arrows at the edge of the screen point to rivals you cannot see.', get: () => prefs.rivalArrows, set: v => { prefs.rivalArrows = v; change(); } }),
   );
@@ -2202,6 +2228,8 @@ function viewOptions(inMatch: boolean): Opt {
     el,
     refresh() {
       for (const row of rows) row.el.hidden = !prefs.firstPerson;
+      pull.el.hidden ||= prefs.fpStyle !== 'follow' && prefs.fpStyle !== 'zones';
+      back.el.hidden ||= !prefs.chase;
       refresh();
     },
   };
@@ -3151,10 +3179,10 @@ const controlOpts: Opt[] = [
     },
   }),  // First person here too, where the owner looked for its eye height (13 December 2026); also on Match and in the quick menu
   group('First person', '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c1-4 4-6.5 7-6.5s6 2.5 7 6.5"/><path d="M2 12h3M19 12h3"/>', [viewOptions(false)], {
-    isDefault: () => (['fpStyle', 'eyeHeight', 'fov', 'turnSpeed', 'miniMap', 'rivalArrows'] as const).every((k) => prefs[k] === defaultPrefs()[k]),
+    isDefault: () => (['fpStyle', 'lanePull', 'chaseBack', 'eyeHeight', 'fov', 'turnSpeed', 'miniMap', 'rivalArrows'] as const).every((k) => prefs[k] === defaultPrefs()[k]),
     reset: () => {
       const d = defaultPrefs();
-      Object.assign(prefs, { fpStyle: d.fpStyle, eyeHeight: d.eyeHeight, fov: d.fov, turnSpeed: d.turnSpeed, miniMap: d.miniMap, rivalArrows: d.rivalArrows });
+      Object.assign(prefs, { fpStyle: d.fpStyle, lanePull: d.lanePull, chaseBack: d.chaseBack, eyeHeight: d.eyeHeight, fov: d.fov, turnSpeed: d.turnSpeed, miniMap: d.miniMap, rivalArrows: d.rivalArrows });
       first?.steering.setStyle(prefs.fpStyle);
       prefsChanged();
     },
