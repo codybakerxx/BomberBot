@@ -22,6 +22,8 @@ const FLOAT = 2.7;
 /** Behind: how much higher than the eye the camera sits, and how much more for each tile back. */
 const CHASE_RISE = 0.35;
 const CHASE_CLIMB = 0.35;
+/** Watching someone else, the view turns after where they look over about this long (seconds). */
+const WATCH_EASE = 0.12;
 /** How quickly the camera catches up with a turn, at Turn speed 100% (a quarter turn looks done in about 0.15 s). */
 const TURN_EASE = 0.045;
 /** After a drag or a stick lets go, how long before the camera eases back into the nearest lane, and how fast. */
@@ -96,8 +98,9 @@ const WAY_KEEP = 8;
  *   `window` degrees (else it stays where it is); 'finish' the next lane the way it was turning, unless it had
  *   turned less than `window` degrees off the last one, when it goes back.
  * - notch: a held turn stops dead for this many seconds each time it reaches a lane, then carries on.
+ * - open: the magnet and the let-go only pull toward a way the robot can walk from its square right now.
  */
-type Pull = { magnet: number; width: number; release: 'none' | 'settle' | 'finish'; window: number; notch: number };
+type Pull = { magnet: number; width: number; release: 'none' | 'settle' | 'finish'; window: number; notch: number; open?: boolean };
 export const PULLS: Pull[] = [
   { magnet: 0, width: 1, release: 'none', window: 0, notch: 0 },
   { magnet: 0, width: 1, release: 'settle', window: 30, notch: 0 },
@@ -106,6 +109,7 @@ export const PULLS: Pull[] = [
   { magnet: 0.55, width: 16, release: 'settle', window: 30, notch: 0 },
   { magnet: 0.4, width: 14, release: 'finish', window: 15, notch: 0 },
   { magnet: 0, width: 1, release: 'settle', window: 12, notch: 0.12 },
+  { magnet: 0.5, width: 14, release: 'finish', window: 15, notch: 0, open: true },
 ];
 /** Snap turns: a quick flick only turns; held this long (seconds) after the turn, you walk the new way. */
 const SNAP_WALK = 0.22;
@@ -174,6 +178,8 @@ export class Steering {
   private squaring = false;
   /** Turn as you walk and Zones: the pull toward the lanes, an index into PULLS (set from the settings each frame) */
   pull = 0;
+  /** whether a way (1 north, 2 south, 3 west, 4 east) is open from the robot's square, for the Smart magnet */
+  opens: ((dir: number) => boolean) | null = null;
   /** the turn held last frame (its sign), to know the moment it is let go; and a notch's lane and until when */
   private wasTurning = 0;
   private notchAt: number | null = null;
@@ -338,7 +344,8 @@ export class Steering {
       this.rate += (want - this.rate) * (1 - Math.exp(-dt / (this.turning ? RAMP : COAST)));
       if (!this.turning && Math.abs(this.rate) < 1e-3) this.rate = 0;
       let d = this.rate * dt;
-      if (pull.magnet && this.turning) {
+      const open = (n: number): boolean => !pull.open || !this.opens || this.opens(CARDINAL[((n % 4) + 4) % 4]);
+      if (pull.magnet && this.turning && open(Math.round(this.target / QUARTER))) {
         // the magnet: slower near a lane, on a smooth bell
         const off = (this.target / QUARTER - Math.round(this.target / QUARTER)) * 90;
         d *= 1 - pull.magnet * Math.exp(-((off / pull.width) ** 2));
@@ -370,6 +377,8 @@ export class Steering {
           const s = Math.sign(this.wasTurning);
           const next = s > 0 ? Math.ceil(at - 1e-6) : Math.floor(at + 1e-6);
           to = Math.abs(at - (next - s)) < win ? next - s : next;
+          // Smart magnet: never into a wall; try the other side, else stay where it is
+          if (!open(to)) to = open(to === next ? next - s : next) ? (to === next ? next - s : next) : null;
         }
         if (to !== null) {
           this.soft = true;
@@ -1001,6 +1010,9 @@ function machinery(b: Batch, w: World): void {
   }
 }
 
+/** The key a robot glides by: a player's id, or a decoy's owner, slot and birth (a new decoy starts afresh). */
+const glideKey = (r: Player): string => ('popped' in r ? `d${r.id}.${(r as Decoy).slot}.${(r as Decoy).born}` : `p${r.id}`);
+
 /**
  * Where the eye is. The rules move a robot in ticks (a sixtieth of a second) and the screen draws frames that
  * never line up with them exactly: a frame with no tick, the next with two, or on a quick screen a tick every
@@ -1054,6 +1066,14 @@ export class FirstPerson {
   /** where the picture is drawn from: the eye, or behind and above it (Behind) */
   private cam = { x: 0, y: 0, z: 0 };
   private chasing = false;
+  /** Every other robot and every bomb glides between the rules' ticks as the eye does (Follow), by a key of its own,
+   * so they move as evenly as the view; each remembers the frame it was last drawn, to forget the gone. */
+  /** watching someone else: who (-2 the angel's ring, -1 nobody), the angle drawn, and when last drawn */
+  private watched = -1;
+  private watching = 0;
+  private watchedAt = 0;
+  private glides = new Map<string, { f: Follow; seen: number }>();
+  private frames = 0;
   private map?: MapId;
   private ground?: number;
   private sheet!: HTMLCanvasElement;
@@ -1089,6 +1109,7 @@ export class FirstPerson {
   reset(w: World, me: Player): void {
     this.steering.reset(opening(w, me));
     this.eye.id = -1;
+    this.glides.clear();
     this.ground = undefined;
     this.downAt = -1;
   }
@@ -1119,8 +1140,20 @@ export class FirstPerson {
     const floating = p.bubbleTicks > 0;
     this.eye.track(p.id, time, at.x, at.y, angel ? 2.35 : floating ? FLOAT + 1 : prefs.eyeHeight / 100);
     const dir = angel ? angelAim(w, me).dir : p.facing;
-    this.angle = angel && !dir ? Math.atan2(w.w / 2 - this.eye.x, this.eye.y - w.h / 2)
-      : angel || p !== me ? CARDINAL.indexOf(dir || 2) * QUARTER : this.steering.angle(time, prefs.turnSpeed);
+    if (angel || p !== me) {
+      // Watching someone else, or the angel's ring: the view turns smoothly to where they look (it used to snap)
+      const want = angel && !dir ? Math.atan2(w.w / 2 - this.eye.x, this.eye.y - w.h / 2) : CARDINAL.indexOf(dir || 2) * QUARTER;
+      const key = angel ? -2 : p.id, dt = Math.max(0, Math.min(0.1, time - this.watchedAt));
+      if (key !== this.watched) this.watching = this.angle;
+      const off = want - this.watching;
+      this.watching += (off - 2 * Math.PI * Math.round(off / (2 * Math.PI))) * (1 - Math.exp(-dt / WATCH_EASE));
+      this.angle = this.watching;
+      this.watched = key;
+      this.watchedAt = time;
+    } else {
+      this.angle = this.steering.angle(time, prefs.turnSpeed);
+      this.watched = -1;
+    }
     this.cos = Math.cos(this.angle);
     this.sin = Math.sin(this.angle);
     // Behind (the owner's ask, 14 December 2026: a camera further back, to see more of the arena): the eye moves back
@@ -1200,6 +1233,15 @@ export class FirstPerson {
   }
 
   /** Cull a sphere around the whole robot, including its crown, before adding it to the shared mesh. */
+  /** Where to draw something the rules move in ticks, glided like the eye (see `glides`). */
+  private glide(key: string, x: number, y: number, time: number): { x: number; y: number } {
+    let g = this.glides.get(key);
+    if (!g) this.glides.set(key, (g = { f: new Follow(), seen: 0 }));
+    g.seen = this.frames;
+    g.f.track(0, time, x, y, 0);
+    return g.f;
+  }
+
   private robot(x: number, y: number, z: number, facing: Dir, walk: number | null, c: BotColor, crown: boolean, reach: number): void {
     const dx = x - this.cam.x, dy = y - this.cam.y;
     const ahead = dx * this.sin - dy * this.cos, across = dx * this.cos + dy * this.sin;
@@ -1210,6 +1252,7 @@ export class FirstPerson {
 
   private objects(w: World, p: Player, time: number, prefs: Prefs, crown: (i: number) => boolean): void {
     const b = this.live, fx = this.fx;
+    if (++this.frames % 120 === 0) for (const [k, g] of this.glides) if (this.frames - g.seen > 60) this.glides.delete(k);
     for (const t of w.burning) {
       const k = t.ttl / FLAME_TICKS;
       b.box(t.cx, t.cy, 0, k, k, k * k, WHITE_INK, BRICK + softVariant(t.cx, t.cy));
@@ -1250,7 +1293,9 @@ export class FirstPerson {
       }
       const angel = r.angel && w.tick >= r.angelFrom;
       if (!r.alive && !angel || 'popped' in r && r.popped !== -1) continue;
-      const { x, y } = angel ? perimeterAt(w, r.angelS) : r;
+      // (your own robot, seen from Behind, is exactly where the eye is)
+      const { x, y } = angel ? perimeterAt(w, r.angelS) : r === p ? this.eye
+        : this.glide(glideKey(r), r.x, r.y, time);
       const z = angel ? 1.24 : r.bubbleTicks ? FLOAT : 0;
       const col = r.zombie ? hordeLook() : colorById(r.colorId);
       fx.flat(x, y, 0.023, 0.95, 0.72, SHADE, 0, 1, 0.85);
@@ -1260,8 +1305,8 @@ export class FirstPerson {
     }
     for (const z of w.horde) if (z.dead < 0) this.robot(z.x, z.y, 0, z.facing, z.walk, hordeLook(), false, 1.28);
     for (const group of [w.bombs, w.fakeBombs]) for (const bomb of group) {
-      if (bomb.state === 'held' && bomb.heldBy === p.id) continue;
-      const { x, y } = bomb;
+      if (bomb.state === 'held' && bomb.heldBy === p.id && !this.chasing) continue;
+      const { x, y } = bomb.state === 'held' && bomb.heldBy === p.id ? this.eye : 'id' in bomb ? this.glide(`b${bomb.id}`, bomb.x, bomb.y, time) : bomb;
       const z = bomb.state === 'held' ? 1.56 : bomb.state === 'air'
         ? 1.22 + 1.25 * Math.sin(Math.PI * bomb.flyT / (FLY_TICKS_PER_TILE * bomb.flyDist)) : 0.34;
       const col = ink(colorById(w.players[bomb.owner]?.colorId).glow);
@@ -1315,7 +1360,9 @@ export class FirstPerson {
     const st = Math.sin(this.tilt), ct = Math.cos(this.tilt);
     for (const group of [w.players, w.decoys]) for (const r of group) {
       if (r === p || !r.alive || 'popped' in r && r.popped !== -1 || !lit(r.x, r.y)) continue;
-      const dx = r.x - x, dy = r.y - y;
+      // (where the robot is drawn, so the name stays on it)
+      const at = this.glides.get(glideKey(r))?.f ?? r;
+      const dx = at.x - x, dy = at.y - y;
       const across = dx * this.cos + dy * this.sin;
       const ahead = dx * this.sin - dy * this.cos;
       const top = HEAD_TOP + (r.bubbleTicks ? FLOAT : 0);

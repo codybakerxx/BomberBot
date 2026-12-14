@@ -40,7 +40,7 @@ const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-7, `${a} d
   const saved = { ...d, firstPerson: true, fpStyle: 'swipe' as const, miniMap: true, rivalArrows: false, turnSpeed: 150, fov: 118, eyeHeight: 95, chase: true, chaseBack: 220, lanePull: 4 };
   assert.deepEqual(readPrefs(JSON.parse(JSON.stringify(saved))), saved);
   const bad = readPrefs({ firstPerson: 'true', fpStyle: 'fly', eyeHeight: -10, fov: 170, turnSpeed: 0, chase: 1, chaseBack: 9999, lanePull: 99 });
-  assert.deepEqual([bad.firstPerson, bad.fpStyle, bad.eyeHeight, bad.fov, bad.turnSpeed, bad.chase, bad.chaseBack, bad.lanePull], [false, 'follow', 85, 130, 50, false, 320, 6]);
+  assert.deepEqual([bad.firstPerson, bad.fpStyle, bad.eyeHeight, bad.fov, bad.turnSpeed, bad.chase, bad.chaseBack, bad.lanePull], [false, 'follow', 85, 130, 50, false, 320, 7]);
   assert.deepEqual([d.chase, d.chaseBack, d.lanePull], [false, 160, 0]);
 }
 
@@ -251,11 +251,12 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
 {
   const p = arena().players[0];
   /** from looking north, hold right for a time, let go, wait: where the view ends up and the biggest change of speed in a frame */
-  const turn = (pull: number, hold: number) => {
+  const turn = (pull: number, hold: number, opens: ((d: number) => boolean) | null = null) => {
     const s = new Steering();
     s.setStyle('follow');
     s.reset(1);
     s.pull = pull;
+    s.opens = opens;
     s.angle(0);
     let t = 0, prev = 0, v0 = 0, jerk = 0;
     for (let f = 0; f < 150; f++) {
@@ -279,10 +280,14 @@ for (const start of [1, 4, 2, 3] as Dir[]) {
   assert.ok(Math.abs(turn(2, 0.3).end - 90) < 0.5, 'finish: carries on to the next lane');
   assert.equal(turn(2, 0.3).facing, 4);
   assert.ok(Math.abs(turn(2, 0.1).end) < 0.5, 'finish: back when only just started');
+  // Smart magnet: finishes into an open way, never into a wall (then back to the way it came from)
+  assert.ok(Math.abs(turn(7, 0.3, () => true).end - 90) < 0.5, 'smart: on into an open way');
+  assert.ok(Math.abs(turn(7, 0.3, d => d !== 4).end) < 0.5, 'smart: east walled, back to north');
+  assert.ok(Math.abs(turn(7, 0.3, d => d === 2).end - turn(0, 0.3).end) < 15, 'smart: both walled, it stays near where let go');
   // the magnets slow a turn near a lane, the firm one more
   assert.ok(turn(3, 0.3).end < off.end - 2 && turn(4, 0.3).end < turn(3, 0.3).end - 2, 'magnets slow the turn off a lane');
   // every pull but the notch is as smooth as the plain turn: no sudden change of speed
-  for (let k = 0; k <= 5; k++) for (const hold of [0.1, 0.3, 0.45, 0.7]) {
+  for (const k of [0, 1, 2, 3, 4, 5, 7]) for (const hold of [0.1, 0.3, 0.45, 0.7]) {
     const r = turn(k, hold);
     assert.ok(r.jerk < 70, `pull ${k}, held ${hold} s: smooth (${r.jerk.toFixed(0)}°/s in a frame)`);
   }

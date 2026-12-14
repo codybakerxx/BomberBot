@@ -10,7 +10,7 @@
  *
  * It holds no game rules. Those are all in sim.ts.
  */
-import { createWorld, step, ticksLeft, wireSpot, inRound, stageStarts, World, PlayerInput, type Player, Dir, TICK_HZ, DEATH_TICKS, type GameEvent } from './sim';
+import { createWorld, step, ticksLeft, wireSpot, inRound, stageStarts, World, PlayerInput, type Player, Dir, TICK_HZ, DEATH_TICKS, type GameEvent, tileAt, FLOOR, DX, DY } from './sim';
 import { Bot, BotLevel, BOT_LEVELS, LEVELS, createBot, botInput, createDecoyBrains, decoyInputs } from './bot';
 import { COLORS, NOBODY, botName, colorById, drawAngels, drawBarrel, drawFloor, drawSignalIcon, drawGround, drawHead, drawItemTile, drawStatic, drawDynamic, drawGhosts, drawWireIcon, drawZombieIcon, groundKey, setMap, setOrangeFire, warmSprites } from './render';
 import { FirstPerson } from './firstperson';
@@ -822,6 +822,11 @@ function localInput(p: Player): PlayerInput {
   fp.steering.setStyle(prefs.fpStyle);
   fp.steering.joy = input.joystick();
   fp.steering.pull = prefs.lanePull;
+  const w = shownWorld(), cx = Math.round(p.x), cy = Math.round(p.y);
+  fp.steering.opens = (d: number): boolean => {
+    const x = cx + DX[d], y = cy + DY[d];
+    return tileAt(w, x, y) === FLOOR && !w.bombs.some(b => b.cx === x && b.cy === y);
+  };
   return fp.steering.read(raw, p, last / 1000);
 }
 
@@ -2161,6 +2166,7 @@ const PULL_HELP = [
   'As Gentle magnet, but the pull is stronger.',
   'The turn slows a little at each direction, and let go, it carries on into the next one.',
   'The turn stops for a moment at each direction, like a click, then carries on.',
+  'Like Magnet + finish, but it only pulls toward a way you can actually walk from where you stand, so it catches openings and passes walls.',
 ];
 function viewOptions(inMatch: boolean): Opt {
   const change = (): void => {
