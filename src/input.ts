@@ -27,6 +27,11 @@ const STICK_SWITCH = 1.25;
  * back a little always means less, whatever it did before.
  */
 export const STICK_REACH = 56;
+/** a double tap on the pad (first person, Turn as you walk (auto)): each touch at most this long (ms) and this far (px) */
+export const TAP_TIME = 250;
+export const TAP_SLOP = 14;
+/** and the second comes down within this long (ms) of the first one's end */
+export const DOUBLE_TAP = 350;
 
 /** A key or button pressed while Settings waits for one. */
 export type Caught = { kind: 'key'; code: string } | { kind: 'pad'; button: number };
@@ -184,6 +189,12 @@ export class Input {
   /** first person's joystick on the pad: where the thumb came down (dragged along behind it), and where it is */
   private thumbFrom: [number, number] | null = null;
   private thumbAt: [number, number] = [0, 0];
+  /** first person (Turn as you walk, auto): when the thumb came down, how far it has strayed, when the last tap ended */
+  private thumbDownAt = 0;
+  private thumbFar = 0;
+  private lastTapAt = -Infinity;
+  private lastTapDown = -Infinity;
+  private doubleTapAt = -Infinity;
   private touchA = false;
   private touchB = false;
   // A flick or tap can begin and end between two game ticks. These remember it
@@ -336,7 +347,7 @@ export class Input {
   }
 
   /**
-   * First person (Turn as you walk and Zones) reads the controls as a joystick: right and down, about -1 to 1.
+   * First person (Turn as you walk) reads the controls as a joystick: right and down, about -1 to 1.
    * A thumb on the pad counts from where it came down (STICK_REACH is all the way); else the keys held, all the
    * way; else your controller's left stick or D-pad. Null while none of them is held. Only the camera's side of
    * first person reads it: what is sent is still a map direction.
@@ -349,13 +360,43 @@ export class Input {
     return this.mine()?.stick ?? null;
   }
 
+  /**
+   * A double tap on the pad since last asked (first person, Turn as you walk (auto): turns round). A tap is a touch
+   * let go within TAP_TIME that strayed under TAP_SLOP; the second must come down within DOUBLE_TAP of the first's end.
+   */
+  takeDoubleTap(): boolean {
+    // (one left unread for long, say from top down, doesn't count later)
+    const had = performance.now() - this.doubleTapAt < 300;
+    this.doubleTapAt = -Infinity;
+    return had;
+  }
+
+  /** The thumb let go of the pad: was it a tap, and the second of two? */
+  private thumbUp(): void {
+    if (!this.thumbFrom) return;
+    const now = performance.now();
+    if (now - this.thumbDownAt <= TAP_TIME && this.thumbFar < TAP_SLOP) {
+      if (this.thumbDownAt - this.lastTapAt <= DOUBLE_TAP && this.lastTapDown < this.thumbDownAt) {
+        this.doubleTapAt = now;
+        this.lastTapAt = -Infinity; // a third tap starts afresh
+      } else this.lastTapAt = now;
+      this.lastTapDown = this.thumbDownAt;
+    } else this.lastTapAt = -Infinity;
+    this.thumbFrom = null;
+  }
+
   /** The thumb on the pad, for `joystick`: down, moved, lifted. */
   private thumb(x: number, y: number, down?: boolean): void {
-    if (down) this.thumbFrom = [x, y];
+    if (down) {
+      this.thumbFrom = [x, y];
+      this.thumbDownAt = performance.now();
+      this.thumbFar = 0;
+    }
     const from = this.thumbFrom;
     if (!from) return;
     this.thumbAt = [x, y];
     const dx = x - from[0], dy = y - from[1], d = Math.hypot(dx, dy);
+    this.thumbFar = Math.max(this.thumbFar, d);
     if (d > STICK_REACH) this.thumbFrom = [x - (dx * STICK_REACH) / d, y - (dy * STICK_REACH) / d];
   }
 
@@ -512,7 +553,7 @@ export class Input {
       if (e.pointerId !== pointer) return;
       pointer = -1;
       pad.release();
-      this.thumbFrom = null;
+      this.thumbUp();
       sync(0);
       zone.classList.remove('on');
     };

@@ -1163,8 +1163,8 @@ export const CAMERA = {
 } as const;
 
 /** First person's ways to steer (firstperson.ts `FpStyle`), in the order the View settings list them. */
-export const FP_STYLE_IDS = ['follow', 'snap', 'corner', 'zones', 'look', 'swipe', 'map', 'tank'] as const;
-export const FP_STYLE_NAMES = ['Turn as you walk', 'Snap turns', 'Corner steering', 'Zones (joystick)', 'Drag to look', 'Swipe to turn', 'Map directions', 'Tank turns'];
+export const FP_STYLE_IDS = ['follow', 'auto', 'snap', 'corner', 'look', 'swipe'] as const;
+export const FP_STYLE_NAMES = ['Turn as you walk', 'Turn as you walk (auto)', 'Snap turns', 'Corner steering', 'Drag to look', 'Swipe to turn'];
 
 /**
  * Turn as you walk's pull toward the four lanes (the owner's ask, 14 December 2026: the turn while moving, with a

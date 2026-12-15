@@ -40,7 +40,7 @@ const RELEASE_GLIDE = 0.22;
 const RAMP = 0.08;
 const COAST = 0.08;
 /**
- * Turn as you walk and Zones read the pad as a joystick (the owner's report, 14 December 2026: twirling when he
+ * Turn as you walk reads the pad as a joystick (the owner's report, 14 December 2026: twirling when he
  * didn't mean to). The swipe pad answers "which way did the thumb last move", so a thumb that slid a little back
  * or sideways, then rested, held a turn for as long as it stayed down. Read as a joystick instead, the thumb counts
  * from where it came down: back near there is nothing, and a turn is only as fast as the thumb is far to the side.
@@ -63,21 +63,6 @@ const SETTLE_EASE = 0.12;
 export const LOOK_RATE = 2.6;
 /** How far a drag must stray from the lane counted as forward before the next lane takes over (in quarter turns). */
 const LANE_SWITCH = 0.62;
-/** Zones: the pad read like a joystick, split from its middle into eight zones of 45°, counted clockwise from
- * straight ahead: 0 ahead, 1 ahead and right, 2 right, 3 back and right, 4 back, 5 back and left, 6 left,
- * 7 ahead and left. What each zone walks (1 ahead, -1 back) and how hard it turns (1 right, -1 left). */
-const ZONES = 8;
-/** A slanted zone turns more gently than a plain left or right, so a corner can be steered while walking. */
-const ZONE_SLANT_TURN = 0.6;
-const ZONE_WALK = [1, 1, 0, -1, -1, -1, 0, 1];
-const ZONE_TURN = [0, ZONE_SLANT_TURN, 1, ZONE_SLANT_TURN, 0, -ZONE_SLANT_TURN, -1, -ZONE_SLANT_TURN];
-/** Zones: the thumb has to be this many degrees past a border, inside the next zone, before that zone counts
- * (so a thumb resting on a border does not flick between two)... */
-const ZONE_KEEP = 8;
-/** ...and stay there this long, in seconds (a thumb only passing through a zone does not set it off). */
-const ZONE_HOLD = 0.05;
-/** Zones: a thumb nearer the middle than this (a share of a full push) is in no zone (14 December 2026). */
-const ZONE_DEAD = 0.3;
 /**
  * Snap turns and Corner steering (the owner's ask, 14 December 2026: another Turn as you walk that snaps the way
  * you mean to go, down spinning round, and a third with a different take). Both read the same joystick and sort
@@ -115,6 +100,8 @@ export const PULLS: Pull[] = [
 ];
 /** Snap turns: a quick flick only turns; held this long (seconds) after the turn, you walk the new way. */
 const SNAP_WALK = 0.22;
+/** Turn as you walk (auto): down pressed again within this long (s) turns round, as a double tap on the pad does */
+const DOWN_TWICE = 0.35;
 /** The four plain pad directions as an aim (AIM_STEPS steps clockwise from the screen's right), for a pad that gives no aim. */
 const AIM_OF_DIR: Record<number, number> = { 4: 0, 2: AIM_STEPS / 4, 3: AIM_STEPS / 2, 1: (AIM_STEPS * 3) / 4 };
 
@@ -123,15 +110,14 @@ const AIM_OF_DIR: Record<number, number> = { 4: 0, 2: AIM_STEPS / 4, 3: AIM_STEP
  * the four map directions; these only decide which one your pad, keys or stick ask for.
  * - follow: left and right turn on the spot, smoothly, while held; up walks ahead, down backs up; a diagonal
  *   does both.
+ * - auto: the pad moves as top down, turned to the view: walking, a side takes the next opening that way, as top
+ *   down, and the view turns round the corner with you; standing (or with no opening ahead), a side turns a
+ *   quarter turn on the spot. Up walks ahead, down backs up, a double tap on the pad turns round.
  * - snap: left and right swing the view a quarter turn, down turns round; held on, you walk the new way; up walks.
  * - corner: up runs down the lane; up and to a side takes the next opening that side and the view turns with it;
  *   a side alone turns a quarter turn on the spot, down turns round.
- * - zones: the pad as a joystick in eight zones of 45°: ahead walks, left and right turn on the spot, the slants
- *   between do both, back backs up. A zone counts only once the thumb is clearly inside it.
  * - look: drag the arena (or the right stick) to look; the pad moves forward, back and sideways from there.
  * - swipe: as look, but a long quick swipe turns a quarter turn (on the arena or the pad), and a swipe down turns round.
- * - map: the pad's directions are the map's, exactly as top down; the camera looks the way the robot faces.
- * - tank: up walks on, left and right turn a quarter turn, down turns round (the first version).
  */
 export type FpStyle = Prefs['fpStyle'];
 /** A pad direction as quarter turns from straight ahead: up 0, right 1, down 2, left -1. */
@@ -146,7 +132,7 @@ export class Steering {
   style: FpStyle = 'follow';
   /** where the camera is heading (radians, clockwise from north), not counting a glance */
   private target = 0;
-  /** a look away that eases back (map and tank, which keep their own idea of forward) */
+  /** a look away that eases back (no style uses it now; kept at 0) */
   private glance = 0;
   /** the angle drawn */
   private shown = 0;
@@ -159,26 +145,22 @@ export class Steering {
   private walking: Dir = 0;
   /** a pad direction used up by a swipe that turned: ignored until the thumb asks for another */
   private muted: Dir = 0;
-  /** turn as you walk and zones: below 0 turning left, above 0 right, 0 not (1 is a full turn, a zone's slant less) */
+  /** turn as you walk: below 0 turning left, above 0 right, 0 not (1 is a full push to the side) */
   private turning = 0;
   /** turn as you walk: how fast the held turn is going (radians a second), easing up and coasting down */
   private rate = 0;
-  /** zones: the zone the thumb is counted as being in (-1: none), the one it has strayed into, and since when */
-  private zone = -1;
-  private nextZone = -1;
-  private nextSince = 0;
   private last = -1;
   private lookedAt = -Infinity;
   /** the right stick, -1 to 1, read each frame */
   stick = 0;
-  /** Turn as you walk and Zones: the joystick (input.ts `joystick`), set before each `read`. Left undefined, the
+  /** Turn as you walk: the joystick (input.ts `joystick`), set before each `read`. Left undefined, the
    * pad's direction and aim stand in for it, at full push (the tests). */
   joy: [number, number] | null | undefined = undefined;
   /** turn as you walk: walking ahead (1), backing up (-1) or neither, for WALK_KEEP */
   private going = 0;
-  /** turn as you walk and zones: walking with no turn held, so the camera squares up with the lane */
+  /** turn as you walk: walking with no turn held, so the camera squares up with the lane */
   private squaring = false;
-  /** Turn as you walk and Zones: the pull toward the lanes, an index into PULLS (set from the settings each frame) */
+  /** Turn as you walk: the pull toward the lanes, an index into PULLS (set from the settings each frame) */
   pull = 0;
   /** whether a way (1 north, 2 south, 3 west, 4 east) is open from the robot's square, for the Smart magnet */
   opens: ((dir: number) => boolean) | null = null;
@@ -195,18 +177,24 @@ export class Steering {
   private corner: Dir = 0;
   private cornered = false;
   private asking = false;
+  /** Turn as you walk (auto): the corner's side (+1 right, -1 left), and when down was last pressed afresh */
+  private side = 0;
+  private downAt = -Infinity;
+  /** Turn as you walk (auto): a double tap on the pad asked to turn round (main.ts sets it from input.ts) */
+  turnRound = false;
 
   reset(direction: Dir): void {
     this.base = CARDINAL.indexOf(direction || 2);
     this.target = this.shown = this.base * QUARTER;
     this.glance = 0;
     this.held = this.walking = this.muted = this.spin = this.turning = this.rate = 0;
-    this.zone = this.nextZone = -1;
     this.going = 0;
     this.squaring = false;
     this.wayHeld = null;
     this.corner = 0;
-    this.cornered = this.asking = false;
+    this.cornered = this.asking = this.turnRound = false;
+    this.side = 0;
+    this.downAt = -Infinity;
     this.lookedAt = -Infinity;
   }
 
@@ -217,11 +205,10 @@ export class Steering {
     this.glance = 0;
     this.base = Math.round(this.target / QUARTER);
     this.held = this.walking = this.muted = this.turning = this.going = 0;
-    this.zone = this.nextZone = -1;
     this.squaring = false;
     this.wayHeld = null;
-    this.corner = 0;
-    this.cornered = this.asking = false;
+    this.corner = this.side = 0;
+    this.cornered = this.asking = this.turnRound = false;
   }
 
   /** The joystick, right and down (see `joy`), or null with nothing held. */
@@ -258,43 +245,14 @@ export class Steering {
     return lane(this.base);
   }
 
-  /** Turn as you walk and Zones: a held turn spins the camera steadily, and it never settles into a lane. */
+  /** Turn as you walk: a held turn spins the camera steadily, and it never settles into a lane. */
   private spinning(): boolean {
-    return this.style === 'follow' || this.style === 'zones';
+    return this.style === 'follow';
   }
 
   /** The styles whose camera glides on the spring (Snap turns and Corner steering turn by whole lanes, gliding). */
   private springy(): boolean {
-    return this.spinning() || this.style === 'snap' || this.style === 'corner';
-  }
-
-  /**
-   * Zones: which of the eight zones the thumb is in, given where it points (an aim, or undefined for nothing
-   * held). The first zone counts at once: the pad has already made sure the thumb meant to move. After that the
-   * zone only changes once the thumb is ZONE_KEEP degrees past the border and has stayed there for ZONE_HOLD.
-   */
-  private zoneAt(aim: number | undefined, time: number): number {
-    if (aim === undefined) return (this.zone = this.nextZone = -1);
-    // where it points, in zones clockwise from straight ahead (the aim counts from the screen's right: up is ahead)
-    const at = (((aim / AIM_STEPS) * ZONES + ZONES / 4) % ZONES + ZONES) % ZONES;
-    const nearest = Math.round(at) % ZONES;
-    if (this.zone < 0) return (this.zone = nearest);
-    const off = Math.abs(at - this.zone);
-    const inside = Math.min(off, ZONES - off) <= 0.5 + ZONE_KEEP / (360 / ZONES);
-    if (inside || nearest === this.zone) {
-      this.nextZone = -1;
-    } else if (nearest !== this.nextZone || time < this.nextSince) {
-      this.nextZone = nearest;
-      this.nextSince = time;
-    } else if (time - this.nextSince >= ZONE_HOLD) {
-      this.zone = nearest;
-      this.nextZone = -1;
-    }
-    return this.zone;
-  }
-
-  private glancing(): boolean {
-    return this.style === 'map' || this.style === 'tank';
+    return this.spinning() || this.style === 'snap' || this.style === 'corner' || this.style === 'auto';
   }
 
   /** A drag or the stick: radians to the right, applied at once. */
@@ -302,10 +260,6 @@ export class Steering {
     if (!radians) return;
     this.lookedAt = time;
     this.shown += radians;
-    if (this.glancing()) {
-      this.glance += radians;
-      return;
-    }
     this.target += radians;
     if (Math.abs(this.target / QUARTER - this.base) > LANE_SWITCH) {
       this.base = Math.round(this.target / QUARTER);
@@ -315,12 +269,6 @@ export class Steering {
 
   /** Quarter turns to the right (a quick swipe, Q and E, a controller's shoulder buttons). */
   turn(quarters: number, time: number): void {
-    if (this.style === 'map') {
-      // the map's directions do not change: a short look to that side, which eases back
-      this.glance += quarters * QUARTER;
-      this.lookedAt = time;
-      return;
-    }
     if (this.spinning()) {
       // a quarter turn from wherever you look (this style never snaps to a lane)
       this.target += quarters * QUARTER;
@@ -400,8 +348,7 @@ export class Steering {
         this.target += (this.base * QUARTER - this.target) * (1 - Math.exp(-dt / SQUARE_UP));
     } else if (time - this.lookedAt > SETTLE_AFTER) {
       const k = 1 - Math.exp(-dt / SETTLE_EASE);
-      if (this.glancing()) this.glance -= this.glance * k;
-      else this.target += (this.base * QUARTER - this.target) * k;
+      this.target += (this.base * QUARTER - this.target) * k;
     }
     const goal = this.target + this.glance;
     if (this.springy()) {
@@ -430,8 +377,7 @@ export class Steering {
     if (!p.alive || p.flying) {
       this.held = this.walking = this.turning = this.going = 0;
       this.squaring = false;
-      this.zone = this.nextZone = -1;
-      return raw; // the wall and the plane have their own controls
+        return raw; // the wall and the plane have their own controls
     }
     const { a, b } = raw;
     let dir = raw.dir;
@@ -443,24 +389,6 @@ export class Steering {
     this.held = dir;
     let walk: Dir = 0;
     switch (this.style) {
-      case 'map':
-        walk = dir;
-        if (p.facing) {
-          // the camera looks the way the robot faces (the nearest way round to where it is now)
-          const want = CARDINAL.indexOf(p.facing);
-          const now = Math.round(this.target / QUARTER);
-          this.base = now + ((((want - now) % 4) + 6) % 4) - 2;
-          this.target = this.base * QUARTER;
-        }
-        break;
-      case 'tank':
-        if (fresh && dir >= 2) {
-          this.base += dir === 2 ? 2 : TURNS[dir] * (flipped ? -1 : 1);
-          this.target = this.base * QUARTER;
-          this.glance = 0;
-        }
-        walk = dir === 1 ? this.facing : 0;
-        break;
       case 'follow': {
         // The owner's design (13 December 2026): left and right turn on the spot, smoothly, for as long as they
         // are held, and never walk; up walks the way you look and down backs up, still looking ahead. A slant
@@ -528,22 +456,66 @@ export class Steering {
         walk = !ahead ? 0 : this.asking ? this.corner : this.facing;
         break;
       }
-      case 'zones': {
-        // The owner's ask (13 December 2026): Turn as you walk, but by zone, like a joystick. Where the thumb is
-        // from where it started picks one of eight zones: ahead walks, left and right turn on the spot, the two
-        // slants ahead walk and turn, back backs up still looking ahead, and the two slants back back up and
-        // turn (the camera turns to the thumb's side, as in Turn as you walk, so right always looks right).
-        // Nothing held is the dead middle: no walking, and a turn coasts to a stop.
-        const j = this.joystick(raw);
-        const far = j && Math.hypot(j[0], j[1]) >= ZONE_DEAD;
-        const z = this.zoneAt(far ? ((Math.round((Math.atan2(j[1], j[0]) / (2 * Math.PI)) * AIM_STEPS) % AIM_STEPS) + AIM_STEPS) % AIM_STEPS : undefined, time);
-        const ahead = z < 0 ? 0 : ZONE_WALK[z];
-        const side = z < 0 ? 0 : ZONE_TURN[z];
-        this.turning = flipped ? -side : side;
-        this.squaring = ahead !== 0 && !side;
-        const x = this.target / QUARTER;
-        if (Math.abs(x - this.base) > LANE_SWITCH) this.base = Math.round(x);
-        walk = ahead > 0 ? this.facing : ahead < 0 ? lane(this.base + 2) : 0;
+      case 'auto': {
+        // The owner's ask (15 December 2026): Turn as you walk that moves as top down does and turns the view for
+        // you. The pad reads as in top down, from the camera: up runs ahead; a side while running takes the next
+        // opening on that side (the rules' own lane turns, stepping back half a tile to one just passed) and the
+        // view turns into the new lane as the robot does; standing, or with no opening before the robot stops, a
+        // side turns on the spot (so between two blocks you can face either), and held on it walks that way after
+        // SNAP_WALK. Down backs up, still looking ahead. A double tap on the pad (or down twice) turns round.
+        let round = this.turnRound;
+        this.turnRound = false;
+        const t = dir ? TURNS[dir] : 0;
+        if (fresh && dir === 2) {
+          if (time - this.downAt <= DOWN_TWICE) {
+            round = true;
+            this.downAt = -Infinity;
+          } else this.downAt = time;
+        }
+        if (round) {
+          this.base = Math.round(this.target / QUARTER) + 2;
+          this.target = this.base * QUARTER;
+          this.corner = this.side = 0;
+          this.asking = this.cornered = false;
+          if (dir) {
+            // the press that turned round doesn't also walk: lift or ask for another way
+            this.muted = dir;
+            dir = 0;
+          }
+          walk = 0;
+          break;
+        }
+        const turnSpot = (): void => {
+          this.base = Math.round(this.target / QUARTER) + this.side;
+          this.target = this.base * QUARTER;
+          this.cornered = true;
+          this.asking = false;
+          this.turnedAt = time;
+        };
+        if (fresh) {
+          this.corner = this.side = 0;
+          this.asking = this.cornered = false;
+          if (Math.abs(t) === 1) {
+            this.side = flipped ? -t : t;
+            this.corner = lane(this.base + this.side);
+            if (p.moving) this.asking = true;
+            else turnSpot();
+          }
+        }
+        if (this.asking) {
+          // the robot turned off its lane to a side: the view follows it round
+          const d = (((CARDINAL.indexOf(p.heading) - this.base) % 4) + 4) % 4;
+          if (p.moving && (d === 1 || d === 3)) {
+            this.base += d === 3 ? -1 : 1;
+            this.target = this.base * QUARTER;
+            this.cornered = true;
+            this.asking = false;
+            this.turnedAt = -Infinity; // still running: carry straight on down the new lane
+          } else if (!p.moving) turnSpot(); // stopped with no opening: face that way on the spot
+        }
+        if (t === 0 && dir) walk = this.facing;
+        else if (t === 2) walk = lane(this.base + 2);
+        else if (t) walk = this.asking ? this.corner : this.cornered && time - this.turnedAt >= SNAP_WALK ? this.facing : 0;
         break;
       }
       default: // look, swipe: forward, back and sideways from the camera's lane
@@ -552,7 +524,7 @@ export class Steering {
     // There is no separate aim in a walking input. The rules read facing *after* walking, so on a fresh
     // throw only, ask for that direction if the last walk didn't already set it. Never edit the player.
     // (On the map's directions a throw goes the way the robot faces, as top down.)
-    if (this.style !== 'map' && b && !p.prevB && p.carrying && p.throwWait <= 1 && !p.bubbleTicks) {
+    if (b && !p.prevB && p.carrying && p.throwWait <= 1 && !p.bubbleTicks) {
       walk = !walk && p.facing === this.facing ? 0 : flipped ? BACK[this.facing] : this.facing;
     }
     return { dir: walk, a, b };

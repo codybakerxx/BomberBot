@@ -83,8 +83,8 @@ def local(browser, arena, size, grown):
 def controls(browser):
     """A quarter-turn pad gesture, the two action buttons and the temporary camera changes."""
     page = phone(browser)
-    # These gestures test Tank turns. The other matches still exercise the default control style.
-    page.add_init_script("if (!localStorage.prefs) localStorage.prefs=JSON.stringify({fpStyle:'tank'});")
+    # These gestures test Turn as you walk (auto). The other matches still exercise the default control style.
+    page.add_init_script("if (!localStorage.prefs) localStorage.prefs=JSON.stringify({fpStyle:'auto'});")
     page.goto(PAGE)
     page.tap("#titleLocal")
     page.tap("#pgMatch")
