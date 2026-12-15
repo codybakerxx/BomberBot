@@ -8,11 +8,13 @@
     "build": "node build.mjs",
     "test": "tsx tests/index.ts",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "node tools/bomb-model.mjs --check && npm run typecheck && npm test && npm run build",
+    "model:bomb": "node tools/bomb-model.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
     "esbuild": "^0.28.2",
+    "three": "0.187.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "wrangler": "^4.163.0"

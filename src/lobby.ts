@@ -1135,6 +1135,7 @@ export function createLobby(host: LobbyHost): {
     const wrap = document.createElement('div');
     wrap.className = 'slot-wrap';
     wrap.dataset.who = who;
+    wrap.style.setProperty('--suit', colorById(colour).glow);
     const slot = document.createElement('div');
     slot.className = `slot ${cls}`;
     slot.setAttribute('role', 'group');
@@ -1971,6 +1972,7 @@ export function createLobby(host: LobbyHost): {
 
   function refresh(): void {
     const shown = colorById(pick);
+    $('lobbyPlayers').style.setProperty('--suit', shown.glow);
     const mine = pick === host.myColor;
     const wearer = s().cpus.findIndex((x) => x.colorId === pick);
     const G = guests().length;

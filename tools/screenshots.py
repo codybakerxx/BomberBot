@@ -190,7 +190,7 @@ async def main():
         await page.screenshot(path=str(OUT / "sideways.png"))
         await context.close()
 
-        # --- the power-ups in a row, and what a shield and a curse look like on a robot
+        # --- all 14 power-ups in two rows, and what a shield and a curse look like on a robot
         context, page = await phone(browser, 393, 740)
         await start_round(page)
         await page.wait_for_timeout(200)
@@ -199,19 +199,23 @@ async def main():
               const w = __game.world;
               for (let i = 0; i < w.tiles.length; i++) if (w.tiles[i] === 2) w.tiles[i] = 0;
               __game.bots.length = 0;  // the CPU players stand still for the picture
-              ['bomb', 'fire', 'speed', 'kick', 'grab', 'shield', 'curse', 'laptop', 'decoy', 'wire'].forEach((kind, i) => w.items.push({ cx: 2 + i, cy: 1, kind, age: 20 }));
+              w.items.length = 0;
+              w.bombs.length = 0;
+              const kinds = ['bomb', 'fire', 'speed', 'kick', 'grab', 'shield', 'curse',
+                             'laptop', 'decoy', 'wire', 'bubble', 'clock', 'scramble', 'torch'];
+              kinds.forEach((kind, i) => w.items.push({ cx: 3 + i % 7, cy: i < 7 ? 1 : 3, kind, age: 20 }));
               const [a, b, c, d] = w.players;
-              Object.assign(a, { x: 3, y: 3, facing: 2, shieldTicks: 1500 });            // shield up
-              Object.assign(b, { x: 5, y: 3, facing: 2, curseTicks: 400 });              // cursed
-              Object.assign(c, { x: 7, y: 3, facing: 2, shieldTicks: 1500, curseTicks: 400 });  // both
-              Object.assign(d, { x: 9, y: 3, facing: 2, graceTicks: 18 });               // a shield just used up
+              Object.assign(a, { x: 3, y: 5, facing: 2, shieldTicks: 1500 });            // shield up
+              Object.assign(b, { x: 5, y: 5, facing: 2, curseTicks: 400 });              // cursed
+              Object.assign(c, { x: 7, y: 5, facing: 2, shieldTicks: 1500, curseTicks: 400 });  // both
+              Object.assign(d, { x: 9, y: 5, facing: 2, graceTicks: 18 });               // a shield just used up
             }"""
         )
         await page.wait_for_timeout(80)
         box = await page.locator("#cv").bounding_box()
         await page.screenshot(
             path=str(OUT / "power-ups.png"),
-            clip={"x": box["x"], "y": box["y"], "width": box["width"], "height": box["height"] * 0.42},
+            clip={"x": box["x"], "y": box["y"], "width": box["width"], "height": box["height"] * 0.56},
         )
         await context.close()
 

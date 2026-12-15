@@ -111,11 +111,13 @@ def controls(browser):
         cdp.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": points})
 
     touch("touchStart")
+    # Release as the turn starts. Holding a side through the turn starts walking.
     touch("touchMove", 64)
-    page.wait_for_function("Math.abs(uniform('axes')[0]+origin[1])<0.001 && Math.abs(uniform('axes')[1]-origin[0])<0.001")
+    page.wait_for_function("Math.abs(uniform('axes')[0]-origin[0]) + Math.abs(uniform('axes')[1]-origin[1]) > 0.01")
     touch("touchEnd")
+    page.wait_for_function("Math.abs(uniform('axes')[0]+origin[1])<0.001 && Math.abs(uniform('axes')[1]-origin[0])<0.001")
     assert page.evaluate("bot.x===1 && bot.y===1")
-    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("ArrowLeft", delay=42)
     page.wait_for_function("Math.abs(uniform('axes')[0]-origin[0])<0.001 && Math.abs(uniform('axes')[1]-origin[1])<0.001")
     touch("touchStart")
     touch("touchMove", 0, -65)
@@ -126,8 +128,11 @@ def controls(browser):
     page.wait_for_function("bot.activeBombs>0")
     page.tap("#btnB")
     page.wait_for_function("bot.carrying>0")
-    page.keyboard.press("ArrowDown")
-    page.wait_for_timeout(240)
+    # Auto backs up on a single Down. A second fresh press turns the camera round.
+    page.keyboard.press("ArrowDown", delay=42)
+    page.wait_for_timeout(42)
+    page.keyboard.press("ArrowDown", delay=42)
+    page.wait_for_function("Math.abs(uniform('axes')[0]+origin[0])<0.001 && Math.abs(uniform('axes')[1]+origin[1])<0.001")
     page.tap("#btnB")
     page.wait_for_function("!bot.carrying")
     assert page.evaluate("""() => {
@@ -144,7 +149,8 @@ def controls(browser):
     page.evaluate("bot.bubbleTicks=1")
     page.wait_for_function("uniform('eye')[2]<1.1")
     page.evaluate("bot.alive=false; bot.lives=0; bot.angel=true; bot.angelFrom=__game.world.tick; bot.angelS=3")
-    page.wait_for_function("uniform('eye')[2]>2 && uniform('eye')[1]===0")
+    # The camera is kept just inside the outer wall, even on the angel's ring.
+    page.wait_for_function("uniform('eye')[2]>2 && uniform('eye')[0]===3 && uniform('eye')[1]===0.5")
     page.evaluate("bot.angel=false")
     page.wait_for_function("uniform('eye')[0]!==3 && uniform('eye')[1]>0")
     page.evaluate("bot.alive=true; bot.zombie=true; bot.x=1; bot.y=1")
@@ -175,22 +181,32 @@ def chains(browser, scale):
       const gl = eyes.getContext('webgl'), draw = gl.drawArrays.bind(gl);
       let calls=0, peak=0, maxCalls=0, frames=0, elapsed=0, runs=0, last=0, start=w.tick;
       const ext=gl.getExtension('ANGLE_instanced_arrays');
-      let modelCalls=0, maxModelCalls=0;
+      // The robot and bomb programs each batch every instance, regardless of count.
+      const programs=new Set();
+      let modelCalls=0, maxModelCalls=0, repeatedDraw=false;
       if (ext) {
         const models=ext.drawElementsInstancedANGLE.bind(ext);
-        ext.drawElementsInstancedANGLE=(...args)=>{ modelCalls++; return models(...args); };
+        const use=gl.useProgram.bind(gl);
+        let program=gl.getParameter(gl.CURRENT_PROGRAM);
+        gl.useProgram=p=>{ program=p; use(p); };
+        ext.drawElementsInstancedANGLE=(...args)=>{
+          if (programs.has(program)) repeatedDraw=true;
+          programs.add(program);
+          modelCalls++;
+          return models(...args);
+        };
       }
       gl.drawArrays = (...args) => { calls++; return draw(...args); };
       function loop(t) {
         if (eyes.hidden || w.tick-start > 1200) return fail(Error('Chain test stalled or left WebGL'));
         if (last) { frames++; elapsed+=t-last; maxCalls=Math.max(maxCalls,calls); }
         maxModelCalls=Math.max(maxModelCalls,modelCalls);
-        modelCalls=calls=0;
+        programs.clear(); modelCalls=calls=0;
         peak=Math.max(peak,w.flames.length);
         last=w.flames.length ? t : 0;
         if (w.tick-start>30 && !w.flames.length && !w.bombs.length) {
           if (++runs>6) return done({fps:Math.round(10000*frames/elapsed)/10,frames,peak,maxCalls,maxModelCalls,
-            pixels:[eyes.width,eyes.height],error:gl.getError()});
+            repeatedDraw,instanced:!!ext,pixels:[eyes.width,eyes.height],error:gl.getError()});
           for (const x of [3,7,11]) for (const y of [3,7,11]) {
             const owner=w.bombs.length%w.players.length;
             w.players[owner].activeBombs++;
@@ -202,7 +218,9 @@ def chains(browser, scale):
       requestAnimationFrame(loop);
     })""")
     print("chain reactions", scale, result, flush=True)
-    assert result["maxModelCalls"] <= 1
+    assert not result["repeatedDraw"] and result["maxModelCalls"] <= 2
+    if result["instanced"]:
+        assert result["maxModelCalls"] >= 1
     assert result["peak"] >= 60 and result["frames"] > 0 and 0 < result["maxCalls"] <= 3 and result["error"] == 0
     page.context.close()
 

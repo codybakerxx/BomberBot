@@ -8,6 +8,10 @@
  *   laptops' planes and the bombs falling from them
  * - drawItemIcon: the power-up icons, also used by the menus
  */
+import { drawItemIcon, drawItemTile, ITEM_COLOR } from './items';
+export { drawItemIcon, drawItemTile, ITEM_COLOR } from './items';
+import { paintBomb } from './bombArt';
+import { fuseShare, WARNING_TICKS } from './bomb';
 import { drawRobot, warmRobots, CRACK, GHOST_ARMS, ROBOT, type Face, type Pose, type Wanted } from './robot';
 import { danceFrame, danceSamples, type DanceId } from './dances';
 import { TEAMS, type MapId } from './setup';
@@ -15,7 +19,7 @@ export { warmRobots } from './robot';
 import { drawBarrel, drawCrossing, drawLitTnt, drawRails, drawTrain, railWalls } from './railway';
 import { drawFactory, drawFactoryLive, drawMachine, drawBox, drawPlate, boxOnBelt } from './factory';
 import { drawCheck, drawStud, drawMarble, drawDark } from './blackout';
-import { World, FLOOR, HARD, SOFT, TNT, wallJoined, stageStarts, FLAME_TICKS, DEATH_TICKS, GHOST_TICKS, SHIELD_GRACE_TICKS, FALL_TICKS, TICK_HZ, ItemKind, Player, Bomb, FLY_TICKS_PER_TILE, THROW_TILES, FUSE_TICKS, CARRY_FUSE_TICKS, DX, DY, DROP_TICKS, TURN_STEPS, allies, angelAim, angelReach, perimeterAt, POOF_TICKS, wireSpot, type Decoy, type Wire, type Gate, type Walker, TURN_TICKS, SPLAT_TICKS, CLOCK_COOL_TICKS } from './sim';
+import { World, FLOOR, HARD, SOFT, TNT, wallJoined, stageStarts, FLAME_TICKS, DEATH_TICKS, GHOST_TICKS, SHIELD_GRACE_TICKS, FALL_TICKS, TICK_HZ, ItemKind, Player, Bomb, FLY_TICKS_PER_TILE, THROW_TILES, DX, DY, DROP_TICKS, TURN_STEPS, allies, angelAim, angelReach, perimeterAt, POOF_TICKS, wireSpot, type Decoy, type Wire, type Gate, type Walker, TURN_TICKS, SPLAT_TICKS, CLOCK_COOL_TICKS } from './sim';
 
 export interface BotColor {
   /** saved with the player's choice and sent to the rules as Player.colorId */
@@ -828,280 +832,11 @@ export function wallDeco(x: number, y: number): number {
   return scatter(x * 12.7 + y * 45.1 + 0.5);
 }
 
-export const ITEM_COLOR: Record<ItemKind, string> = {
-  torch: '#fff1b8',
-  bomb: '#5fd6ff',
-  fire: '#ff8a3c',
-  speed: '#6dff8a',
-  kick: '#ffd84a',
-  grab: '#d08cff',
-  shield: '#f1f5ff',
-  curse: '#ff4063',
-  laptop: '#6f86ff',
-  decoy: '#ff9ad5',
-  wire: '#d6ad6e',
-  bubble: '#6ff2d6',
-  clock: '#c4f53a',
-  scramble: '#f060ff',
-};
 /** A power-up lying on the floor is this share of a tile across (it was 0.92; made 10% smaller). */
 const ITEM_SIZE = 0.83;
 /** How far it bobs, as a share of a tile, and how fast (2.2 gives one slow bob about every 3 seconds). */
 const ITEM_BOB = 0.05;
 const ITEM_BOB_RATE = 2.2;
-/** the dark colour icons are drawn in on a power-up tile */
-const ICON_DARK = '#0b0e18';
-
-/** A power-up as it lies on the floor, on its own: its coloured square, `size` across at (x, y), with its icon. */
-export function drawItemTile(ctx: Ctx, kind: ItemKind, x: number, y: number, size: number): void {
-  ctx.fillStyle = ITEM_COLOR[kind];
-  rr(ctx, x, y, size, size, size * 0.12);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-  ctx.lineWidth = Math.max(1, size * 0.05);
-  ctx.stroke();
-  drawItemIcon(ctx, kind, x + size / 2, y + size / 2, size * 0.36, ICON_DARK);
-}
-
-/** Draw a power-up's icon centred on (cx, cy), about `r` pixels in radius, in its own colour unless one is given. */
-export function drawItemIcon(ctx: Ctx, kind: ItemKind, cx: number, cy: number, r: number, color?: string): void {
-  const col = color ?? ITEM_COLOR[kind];
-  // for details cut into an icon: dark on a light icon, the power-up's colour on a dark one
-  const hole = col === ICON_DARK ? ITEM_COLOR[kind] : ICON_DARK;
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.fillStyle = col;
-  ctx.strokeStyle = col;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  if (kind === 'bomb') {
-    ctx.beginPath();
-    ctx.arc(-r * 0.08, r * 0.12, r * 0.56, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = r * 0.2;
-    ctx.beginPath();
-    ctx.moveTo(r * 0.3, -r * 0.36);
-    ctx.lineTo(r * 0.58, -r * 0.66);
-    ctx.stroke();
-  } else if (kind === 'fire') {
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 0.8);
-    ctx.bezierCurveTo(r * 0.75, -r * 0.1, r * 0.6, r * 0.75, 0, r * 0.75);
-    ctx.bezierCurveTo(-r * 0.6, r * 0.75, -r * 0.7, r * 0.1, -r * 0.3, -r * 0.2);
-    ctx.bezierCurveTo(-r * 0.15, r * 0.05, 0.05 * r, -r * 0.3, 0, -r * 0.8);
-    ctx.fill();
-  } else if (kind === 'speed') {
-    ctx.lineWidth = r * 0.28;
-    for (const o of [-0.38, 0.22]) {
-      ctx.beginPath();
-      ctx.moveTo(r * (o - 0.22), -r * 0.5);
-      ctx.lineTo(r * (o + 0.28), 0);
-      ctx.lineTo(r * (o - 0.22), r * 0.5);
-      ctx.stroke();
-    }
-  } else if (kind === 'kick') {
-    // a boot
-    ctx.lineWidth = r * 0.16;
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.5, -r * 0.7);
-    ctx.lineTo(-r * 0.02, -r * 0.7);
-    ctx.lineTo(-r * 0.02, -r * 0.02);
-    ctx.lineTo(r * 0.62, r * 0.2);
-    ctx.lineTo(r * 0.62, r * 0.6);
-    ctx.lineTo(-r * 0.5, r * 0.6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (kind === 'shield') {
-    // a shield: flat top, pointed foot, with a cross on it
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.66, -r * 0.7);
-    ctx.lineTo(r * 0.66, -r * 0.7);
-    ctx.lineTo(r * 0.66, -r * 0.05);
-    ctx.quadraticCurveTo(r * 0.6, r * 0.55, 0, r * 0.84);
-    ctx.quadraticCurveTo(-r * 0.6, r * 0.55, -r * 0.66, -r * 0.05);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = hole;
-    ctx.lineWidth = r * 0.16;
-    line(ctx, 0, -r * 0.44, 0, r * 0.48);
-    line(ctx, -r * 0.36, -r * 0.16, r * 0.36, -r * 0.16);
-  } else if (kind === 'curse') {
-    // a skull: round head, square jaw, two eyes and two gaps between teeth
-    ctx.beginPath();
-    ctx.arc(0, -r * 0.16, r * 0.62, 0, Math.PI * 2);
-    ctx.fill();
-    rr(ctx, -r * 0.36, r * 0.18, r * 0.72, r * 0.56, r * 0.12);
-    ctx.fill();
-    ctx.fillStyle = hole;
-    for (const sx of [-1, 1]) {
-      ctx.beginPath();
-      ctx.arc(sx * r * 0.25, -r * 0.16, r * 0.17, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.strokeStyle = hole;
-    ctx.lineWidth = r * 0.1;
-    ctx.lineCap = 'butt';
-    line(ctx, -r * 0.12, r * 0.44, -r * 0.12, r * 0.74);
-    line(ctx, r * 0.12, r * 0.44, r * 0.12, r * 0.74);
-  } else if (kind === 'laptop') {
-    // an open laptop, with a little plane on its screen (it flies one)
-    rr(ctx, -r * 0.66, -r * 0.78, r * 1.32, r * 0.98, r * 0.12);
-    ctx.fill();
-    ctx.fillStyle = hole;
-    rr(ctx, -r * 0.52, -r * 0.64, r * 1.04, r * 0.7, r * 0.06);
-    ctx.fill();
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.84, r * 0.3);
-    ctx.lineTo(r * 0.84, r * 0.3);
-    ctx.lineTo(r * 0.98, r * 0.62);
-    ctx.lineTo(-r * 0.98, r * 0.62);
-    ctx.closePath();
-    ctx.fill();
-    // the plane on the screen: a body, swept wings and a tail, flying up and right
-    ctx.save();
-    ctx.translate(0, -r * 0.29);
-    ctx.rotate(-Math.PI / 4);
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, r * 0.3, r * 0.065, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(r * 0.06, 0);
-    ctx.lineTo(-r * 0.1, -r * 0.27);
-    ctx.lineTo(-r * 0.04, 0);
-    ctx.lineTo(-r * 0.1, r * 0.27);
-    ctx.closePath();
-    ctx.moveTo(-r * 0.2, 0);
-    ctx.lineTo(-r * 0.29, -r * 0.11);
-    ctx.lineTo(-r * 0.25, 0);
-    ctx.lineTo(-r * 0.29, r * 0.11);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  } else if (kind === 'decoy') {
-    // two robot heads, one behind the other: the one behind only an outline (a copy)
-    const head = (ox: number, oy: number, k: number): void => {
-      ctx.beginPath();
-      ctx.moveTo(ox - k * 0.5, oy + k * 0.36);
-      ctx.lineTo(ox - k * 0.5, oy - k * 0.02);
-      ctx.arc(ox, oy - k * 0.02, k * 0.5, Math.PI, 0);
-      ctx.lineTo(ox + k * 0.5, oy + k * 0.36);
-      ctx.closePath();
-    };
-    ctx.lineWidth = r * 0.13;
-    ctx.setLineDash([r * 0.2, r * 0.13]);
-    head(-r * 0.3, -r * 0.2, r * 0.92);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    head(r * 0.2, r * 0.14, r * 1.04);
-    ctx.fill();
-    ctx.fillStyle = hole;
-    rr(ctx, r * 0.2 - r * 0.37, r * 0.14 - r * 0.1, r * 0.74, r * 0.22, r * 0.1);
-    ctx.fill();
-  } else if (kind === 'wire') {
-    // two posts with a wire stretched taut between them, and a spark on it where it is tripped
-    rr(ctx, -r * 0.9, -r * 0.6, r * 0.26, r * 1.3, r * 0.07);
-    ctx.fill();
-    rr(ctx, r * 0.64, -r * 0.6, r * 0.26, r * 1.3, r * 0.07);
-    ctx.fill();
-    ctx.lineWidth = r * 0.12;
-    line(ctx, -r * 0.64, r * 0.28, r * 0.64, r * 0.28);
-    ctx.beginPath();
-    for (let k = 0; k < 8; k++) {
-      const a = (k * Math.PI) / 4 - Math.PI / 2;
-      const d = k % 2 ? r * 0.16 : r * 0.44;
-      const px = Math.cos(a) * d;
-      const py = -r * 0.16 + Math.sin(a) * d;
-      if (k) ctx.lineTo(px, py);
-      else ctx.moveTo(px, py);
-    }
-    ctx.closePath();
-    ctx.fill();
-  } else if (kind === 'bubble') {
-    // a bubble: a round outline with a curved shine at its top left, and two little bubbles rising beside it
-    ctx.lineWidth = r * 0.15;
-    ctx.beginPath();
-    ctx.arc(-r * 0.1, r * 0.08, r * 0.66, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.lineWidth = r * 0.14;
-    ctx.beginPath();
-    ctx.arc(-r * 0.1, r * 0.08, r * 0.42, Math.PI * 1.08, Math.PI * 1.42);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(r * 0.66, -r * 0.58, r * 0.17, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = r * 0.09;
-    ctx.beginPath();
-    ctx.arc(r * 0.78, -r * 0.08, r * 0.1, 0, Math.PI * 2);
-    ctx.stroke();
-  } else if (kind === 'clock') {
-    // a computer chip with three pins on each side and a lightning bolt cut into it (run faster than it should)
-    rr(ctx, -r * 0.52, -r * 0.52, r * 1.04, r * 1.04, r * 0.12);
-    ctx.fill();
-    ctx.lineWidth = r * 0.14;
-    ctx.lineCap = 'butt';
-    for (const o of [-0.3, 0, 0.3]) {
-      line(ctx, -r * 0.86, r * o, -r * 0.52, r * o);
-      line(ctx, r * 0.52, r * o, r * 0.86, r * o);
-      line(ctx, r * o, -r * 0.86, r * o, -r * 0.52);
-      line(ctx, r * o, r * 0.52, r * o, r * 0.86);
-    }
-    ctx.fillStyle = hole;
-    ctx.beginPath();
-    ctx.moveTo(r * 0.1, -r * 0.4);
-    ctx.lineTo(-r * 0.24, r * 0.06);
-    ctx.lineTo(-r * 0.02, r * 0.06);
-    ctx.lineTo(-r * 0.12, r * 0.4);
-    ctx.lineTo(r * 0.24, -r * 0.08);
-    ctx.lineTo(r * 0.02, -r * 0.08);
-    ctx.closePath();
-    ctx.fill();
-  } else if (kind === 'scramble') {
-    // two arrows crossing over each other, as on a shuffle button (your directions get mixed up)
-    ctx.lineWidth = r * 0.2;
-    line(ctx, -r * 0.78, -r * 0.48, r * 0.42, r * 0.48);
-    line(ctx, -r * 0.78, r * 0.48, r * 0.42, -r * 0.48);
-    for (const sy of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(r * 0.86, sy * r * 0.48);
-      ctx.lineTo(r * 0.34, sy * r * 0.48 - r * 0.32);
-      ctx.lineTo(r * 0.34, sy * r * 0.48 + r * 0.32);
-      ctx.closePath();
-      ctx.fill();
-    }
-  } else if (kind === 'torch') {
-    // a flashlight, lens up and to the right, with three rays of light
-    ctx.rotate(-Math.PI / 4);
-    rr(ctx, -r * 0.82, -r * 0.2, r * 0.9, r * 0.4, r * 0.1);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(r * 0.06, -r * 0.24);
-    ctx.lineTo(r * 0.36, -r * 0.4);
-    ctx.lineTo(r * 0.36, r * 0.4);
-    ctx.lineTo(r * 0.06, r * 0.24);
-    ctx.closePath();
-    ctx.fill();
-    ctx.lineWidth = r * 0.12;
-    line(ctx, r * 0.55, 0, r * 0.95, 0);
-    line(ctx, r * 0.52, -r * 0.3, r * 0.85, -r * 0.55);
-    line(ctx, r * 0.52, r * 0.3, r * 0.85, r * 0.55);
-    ctx.fillStyle = hole;
-    rr(ctx, -r * 0.45, -r * 0.08, r * 0.2, r * 0.16, r * 0.04);
-    ctx.fill();
-  } else {
-    // a glove
-    rr(ctx, -r * 0.5, -r * 0.72, r * 0.78, r * 1.1, r * 0.32);
-    ctx.fill();
-    rr(ctx, r * 0.2, -r * 0.2, r * 0.42, r * 0.56, r * 0.2);
-    ctx.fill();
-    rr(ctx, -r * 0.46, r * 0.5, r * 0.7, r * 0.26, r * 0.08);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
 /** Stroke one straight line. */
 function line(ctx: Ctx, x1: number, y1: number, x2: number, y2: number): void {
   ctx.beginPath();
@@ -1862,7 +1597,7 @@ export function drawDynamic(ctx: Ctx, world: World, T: number, time: number, foc
   // the Zombies mode: the gates in the outer wall, cracking and breaking open
   for (const g of world.gates) drawGate(ctx, world, g, T, time);
 
-  // power-ups: a square of solid colour that pulses, with a dark icon. It is a little smaller
+  // power-ups: a square of pulsing colour, with a dark icon. It is a little smaller
   // than its tile and hovers: it bobs slowly up and down over a shadow that stays on the floor.
   for (const it of world.items) {
     const pop = Math.min(1, it.age / 8);
@@ -1877,15 +1612,7 @@ export function drawDynamic(ctx: Ctx, world: World, T: number, time: number, foc
     ctx.ellipse((it.cx + 0.5) * T, (it.cy + 1) * T - T * 0.07, size * (0.44 - 0.07 * lift), T * 0.06, 0, 0, Math.PI * 2);
     ctx.fill();
     const pulse = 0.5 + 0.5 * Math.sin(time * 6 + it.cx + it.cy);
-    ctx.fillStyle = ITEM_COLOR[it.kind];
-    rr(ctx, px, py, size, size, T * 0.1);
-    ctx.fill();
-    ctx.fillStyle = `rgba(255,255,255,${0.05 + 0.4 * pulse})`;
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-    ctx.lineWidth = Math.max(1, T * 0.04);
-    ctx.stroke();
-    drawItemIcon(ctx, it.kind, px + size / 2, py + size / 2, size * 0.36, ICON_DARK);
+    drawItemTile(ctx, it.kind, px, py, size, pulse);
   }
 
   // breakable blocks that are burning flash as they go
@@ -2403,40 +2130,7 @@ function drawLaptopHeld(ctx: Ctx, p: Player, x: number, y: number, T: number, ti
   ctx.restore();
 }
 
-const BOMB_R = 0.3; // the ball's radius, in tiles (0.34 when the ball was the whole bomb: it gave up room for the fuse)
 const BOMB_DROP = 0.06; // on the floor the ball sits this far below the middle of its tile, so ball and fuse together look centred
-/** The fuse, from the cap to its far end: a curve (start, two handles, end) in ball radii from the middle of the ball. */
-const FUSE_CURVE: [number, number][] = [
-  [0.545, -1.07],
-  [0.727, -1.426],
-  [1.3, -1.8],
-  [1.5, -0.95],
-];
-const FUSE_STEPS = 24;
-/** Points along the fuse, the same distance apart, so the spark runs down it at a steady speed. */
-const FUSE_POINTS: [number, number][] = (() => {
-  const fine: [number, number][] = [];
-  const along: number[] = [];
-  for (let i = 0; i <= 96; i++) {
-    const v = i / 96;
-    const u = 1 - v;
-    const w = [u * u * u, 3 * u * u * v, 3 * u * v * v, v * v * v];
-    const c = FUSE_CURVE;
-    fine.push([c[0][0] * w[0] + c[1][0] * w[1] + c[2][0] * w[2] + c[3][0] * w[3], c[0][1] * w[0] + c[1][1] * w[1] + c[2][1] * w[2] + c[3][1] * w[3]]);
-    along.push(i ? along[i - 1] + Math.hypot(fine[i][0] - fine[i - 1][0], fine[i][1] - fine[i - 1][1]) : 0);
-  }
-  const out: [number, number][] = [];
-  let j = 1;
-  for (let i = 0; i <= FUSE_STEPS; i++) {
-    const want = (along[96] * i) / FUSE_STEPS;
-    while (j < 96 && along[j] < want) j++;
-    const k = (want - along[j - 1]) / (along[j] - along[j - 1] || 1);
-    out.push([fine[j - 1][0] + (fine[j][0] - fine[j - 1][0]) * k, fine[j - 1][1] + (fine[j][1] - fine[j - 1][1]) * k]);
-  }
-  return out;
-})();
-const CAP_TILT = Math.atan2(FUSE_CURVE[0][0], -FUSE_CURVE[0][1]); // the cap leans the way the fuse leaves the ball
-
 /**
  * A bomb: a black iron ball with a cap and a rope fuse, a band of light in its owner's colour, and a spark
  * burning down the fuse. (cx, cy) is the middle of the ball.
@@ -2449,8 +2143,8 @@ const CAP_TILT = Math.atan2(FUSE_CURVE[0][0], -FUSE_CURVE[0][1]); // the cap lea
  */
 function drawBomb(ctx: Ctx, world: World, b: Bomb, cx: number, cy: number, T: number, shadow: boolean): void {
   const col = colorById(world.players[b.owner]?.colorId ?? 'gold');
-  const left = b.fuse / (b.lifted ? CARRY_FUSE_TICKS : FUSE_TICKS); // the share of the fuse still to burn
-  paintBomb(ctx, cx, cy, T, col.glow, left, b.fuse < 45, b.age, b.id, shadow);
+  const left = fuseShare(b); // the share of the fuse still to burn
+  paintBomb(ctx, cx, cy, T, col.glow, left, b.fuse < WARNING_TICKS, b.age, b.id, shadow);
 }
 
 /**
@@ -2460,172 +2154,6 @@ function drawBomb(ctx: Ctx, world: World, b: Bomb, cx: number, cy: number, T: nu
  */
 export function drawBombArt(ctx: Ctx, cx: number, cy: number, T: number, glow: string, left: number, age: number): void {
   paintBomb(ctx, cx, cy, T, glow, left, false, age, 7, true);
-}
-
-/**
- * The bomb's three gradients (its iron, its steel cap, its spark's glow), in the bomb's own units, where 1 is
- * the ball's radius. A gradient is placed by the drawing's scale when it is used, not when it is made, so the
- * same three serve every bomb on a canvas: made once per canvas, not three for every bomb in every frame.
- */
-const bombLooks = new WeakMap<Ctx, { iron: CanvasGradient; steel: CanvasGradient; glow: CanvasGradient }>();
-function bombLook(ctx: Ctx): { iron: CanvasGradient; steel: CanvasGradient; glow: CanvasGradient } {
-  let look = bombLooks.get(ctx);
-  if (look) return look;
-  const iron = ctx.createRadialGradient(-0.35, -0.4, 0.05, 0, 0, 1);
-  iron.addColorStop(0, '#4b4f62');
-  iron.addColorStop(0.45, '#15161d');
-  iron.addColorStop(1, '#020203');
-  const steel = ctx.createLinearGradient(-0.26, 0, 0.26, 0);
-  steel.addColorStop(0, '#aab0c4');
-  steel.addColorStop(0.45, '#5a5f72');
-  steel.addColorStop(1, '#22242e');
-  const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-  glow.addColorStop(0, 'rgba(255,200,110,0.85)');
-  glow.addColorStop(0.4, 'rgba(255,140,40,0.4)');
-  glow.addColorStop(1, 'rgba(255,90,10,0)');
-  bombLooks.set(ctx, (look = { iron, steel, glow }));
-  return look;
-}
-
-/** The drawing of a bomb itself, for drawBomb and drawBombArt. `id` keeps one bomb's spark from flickering in step with another's. */
-function paintBomb(ctx: Ctx, cx: number, cy: number, T: number, band: string, share: number, urgent: boolean, age: number, id: number, shadow: boolean): void {
-  const pulse = 1 + 0.07 * Math.sin(age * (urgent ? 0.6 : 0.22));
-  const r = T * BOMB_R * pulse;
-  if (shadow) {
-    ctx.fillStyle = 'rgba(0,0,0,0.4)';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + T * BOMB_R, r * 0.95, r * 0.3, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const left = Math.max(0, Math.min(1, share));
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(r, r); // from here on, 1 is the ball's radius
-  const thin = 1 / r; // one pixel
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  // the rope that is left, from the cap out to where the spark is (drawn first: the cap sits over its root)
-  const at = left * FUSE_STEPS;
-  const whole = Math.floor(at);
-  const part = at - whole;
-  const tip: [number, number] =
-    whole >= FUSE_STEPS
-      ? FUSE_POINTS[FUSE_STEPS]
-      : [FUSE_POINTS[whole][0] + (FUSE_POINTS[whole + 1][0] - FUSE_POINTS[whole][0]) * part, FUSE_POINTS[whole][1] + (FUSE_POINTS[whole + 1][1] - FUSE_POINTS[whole][1]) * part];
-  if (left > 0.01) {
-    const rope = (): void => {
-      ctx.beginPath();
-      ctx.moveTo(FUSE_POINTS[0][0], FUSE_POINTS[0][1]);
-      for (let i = 1; i <= whole; i++) ctx.lineTo(FUSE_POINTS[i][0], FUSE_POINTS[i][1]);
-      ctx.lineTo(tip[0], tip[1]);
-    };
-    ctx.strokeStyle = '#241b12';
-    ctx.lineWidth = Math.max(0.22, 2.6 * thin);
-    rope();
-    ctx.stroke();
-    ctx.strokeStyle = '#d2b98c';
-    ctx.lineWidth = Math.max(0.12, 1.4 * thin);
-    rope();
-    ctx.stroke();
-  }
-
-  // the ball: black iron, lit from the upper left
-  const look = bombLook(ctx);
-  ctx.fillStyle = look.iron;
-  ctx.beginPath();
-  ctx.arc(0, 0, 1, 0, Math.PI * 2);
-  ctx.fill();
-  if (urgent) {
-    // red-hot, flashing, when it is about to go
-    ctx.fillStyle = age % 8 < 4 ? 'rgba(255,80,40,0.42)' : 'rgba(255,80,40,0.16)';
-    ctx.fill();
-  }
-  // a band of light low on the ball in its owner's colour: whose bomb it is, and what colour the blast will be
-  ctx.strokeStyle = band;
-  ctx.globalAlpha = 0.28;
-  ctx.lineWidth = 0.26;
-  ctx.beginPath();
-  ctx.arc(0, 0, 0.7, Math.PI * 0.2, Math.PI * 0.8);
-  ctx.stroke();
-  ctx.globalAlpha = 1;
-  ctx.lineWidth = Math.max(0.11, 1.3 * thin);
-  ctx.beginPath();
-  ctx.arc(0, 0, 0.7, Math.PI * 0.2, Math.PI * 0.8);
-  ctx.stroke();
-  // the shine on the iron
-  ctx.save();
-  ctx.translate(-0.4, -0.46);
-  ctx.rotate(-0.72);
-  ctx.fillStyle = 'rgba(255,255,255,0.4)';
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 0.3, 0.13, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-  ctx.fillStyle = 'rgba(255,255,255,0.3)';
-  ctx.beginPath();
-  ctx.arc(-0.66, -0.08, 0.06, 0, Math.PI * 2);
-  ctx.fill();
-
-  // the cap the fuse comes out of: a short steel collar, leaning the way the fuse does
-  ctx.save();
-  ctx.rotate(CAP_TILT);
-  ctx.fillStyle = look.steel;
-  ctx.strokeStyle = '#050508';
-  ctx.lineWidth = Math.max(0.05, 0.8 * thin);
-  rr(ctx, -0.26, -1.15, 0.52, 0.3, 0.07);
-  ctx.fill();
-  ctx.stroke();
-  rr(ctx, -0.17, -1.24, 0.34, 0.12, 0.04);
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-
-  // the spark at the end of the rope: a flickering white-hot point, a warm glow, rays and a few flying embers
-  const seed = id * 31 + (age >> 1); // changes every other tick
-  const flick = (0.8 + 0.45 * scatter(seed)) * (urgent ? 1.3 : 1);
-  ctx.save();
-  ctx.translate(tip[0], tip[1]);
-  ctx.globalCompositeOperation = 'lighter';
-  // (the glow's gradient is made once, a circle of radius 1, and drawn scaled to its size)
-  const gr = 0.8 * flick;
-  ctx.save();
-  ctx.scale(gr, gr);
-  ctx.fillStyle = look.glow;
-  ctx.beginPath();
-  ctx.arc(0, 0, 1, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.strokeStyle = '#ffe7a0';
-  ctx.lineWidth = Math.max(0.07, 1.1 * thin);
-  ctx.beginPath();
-  for (let i = 0; i < 6; i++) {
-    const a = (i * Math.PI) / 3 + scatter(seed + i * 7 + 1) * 0.9;
-    const reach = (0.26 + 0.42 * scatter(seed + i * 7 + 2)) * flick;
-    ctx.moveTo(Math.cos(a) * 0.1, Math.sin(a) * 0.1);
-    ctx.lineTo(Math.cos(a) * reach, Math.sin(a) * reach);
-  }
-  ctx.stroke();
-  for (let i = 0; i < 3; i++) {
-    // an ember: thrown up and out, slowing and falling, gone in a quarter of a second
-    const clock = age + i * 5 + id * 3;
-    const k = (clock % 15) / 15;
-    const a = -Math.PI / 2 + (scatter(id * 17 + i * 29 + Math.floor(clock / 15)) - 0.5) * 2.6;
-    ctx.globalAlpha = 1 - k;
-    ctx.fillStyle = '#ffb347';
-    ctx.beginPath();
-    ctx.arc(Math.cos(a) * (0.25 + k * 0.95), Math.sin(a) * (0.25 + k * 0.95) + k * k * 0.55, Math.max(0.06, 0.7 * thin), 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = '#fffbe2';
-  ctx.beginPath();
-  ctx.arc(0, 0, 0.15 * flick, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  ctx.restore();
 }
 
 /**

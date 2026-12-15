@@ -164,7 +164,7 @@ Two small panels over the round that never pause it. `createChat` builds the cha
 
 ### `src/title.ts`: the title screen's picture
 
-The picture behind the title screen, drawn in code: your robot in your colour (`myColor`), front and centre, waving every 6.5 seconds; two rivals a step behind it (blue and pink, or the next bright colours if one of those is yours); a bomb with a lit fuse at its feet; and a stretch of arena behind them, with the robots in an open corridor across it, fading into the dark behind the name and the buttons. `drawTitle` draws it on a canvas the size of the screen, standing the robots in the box main.ts measures from `#titleStage` (the space the page leaves between the name and the buttons). The arena and the dark over it are drawn once per screen size and colour and kept. `closeTitle` lets go of the large robot pictures. It reads nothing of the game. The numbers for the group (how far back the rivals stand, the bomb, the wave's timing) are named at the top of the file.
+The picture behind the title screen, drawn in code: your robot in your colour (`myColor`), front and centre, waving every 6.5 seconds; two rivals a step behind it (blue and pink, or the next bright colours if one of those is yours); a bomb with a lit fuse at its feet; and a stretch of arena behind them, with the robots in an open corridor across it, fading into the dark behind the name and the buttons. `drawTitle` draws it on a canvas the size of the screen, standing the robots in the box main.ts measures from `#titleStage` (the space the page leaves between the name and the buttons). The arena, floor grid, lights and platforms under the robots (`launchStage`) are drawn once per screen size and colour and kept. `closeTitle` lets go of the large robot pictures. It reads nothing of the game. The numbers for the group (how far back the rivals stand, the bomb, the wave's timing) are named at the top of the file.
 
 ### `src/render.ts`: drawing
 
@@ -175,7 +175,7 @@ Everything on the canvas is drawn with shapes in code. There are no image files.
 | `drawStatic` | Floor and solid blocks. Drawn once onto a hidden canvas and reused every frame. |
 | `setMap`, `drawFloor`, `drawHard`, `drawSoft` | The map being drawn (`MAPS` in setup.ts): each map has its own floor, solid block and breakable block. Midnight: `drawSteel`, `drawBricks`. Wild West: `drawSand`, `drawRock` (a front face unless a block is right below; a cactus on some), `drawCrate` (stamped from a picture made once per size), with its colours in `WEST`. Frozen Lake: `drawLakeIce`, `drawSnowRock` (a snow cap, and a front face with icicles unless a block is right below), `drawIceBlock` (four variants), with its colours in `FROST`; a robot sliding on it is drawn by `drawFrost`. main.ts (`redrawStatic`) and the lobby's arena picture call `setMap` before drawing. A new map is a new id in `MAPS` and a branch in these three. |
 | `drawDynamic` | Everything else, every frame: shadows, power-ups, bricks, the ring under your robot, bombs, blasts, robots, carried and flying bombs |
-| `drawItemIcon` | The eight power-up icons |
+| `drawItemIcon`, `drawItemTile` | Fourteen original vector icons from `src/items.ts`. The arena, lobby, Key and first-person texture sheet use the same colours and silhouettes. |
 | `danceFrame` (in `dances.ts`) | The winner's victory dance at a moment: facing, steps, slide and `Pose` |
 | `warmSprites` | Gets the robots' pictures ready ahead of need: everyone's walk, the burnt robot, the ghosts, the winner's dance |
 | `drawGhosts` | The ghosts of knocked-out robots, with wings and a halo, floating up to the top of the screen. Drawn on a layer of its own, because they leave the arena |
@@ -187,19 +187,27 @@ Everything on the canvas is drawn with shapes in code. There are no image files.
 | `drawRails`, `drawCrossing`, `drawTrain`, `drawBarrel`, `drawLitTnt` (in `railway.ts`) | The Wild West's railway and TNT. `drawStatic` adds the track, the tunnels and the signals at rest (`drawRails`); `drawGround` the barrels of TNT (`drawBarrel`, a picture made once per size, with TNT on its label); `drawDynamic` the line a train is coming on (lamps flashing in turn, gates down, a red pulse: `drawCrossing`, which draws the wall tile under each signal again), barrels about to go off (`drawLitTnt`) and the train (`drawTrain`: along a row among the robots, in front of those behind its line; down a column over them all). The train is one picture per size, made once (`sideSprite` from the side, `topSprite` from above), drawn on a layer of its own so its ends darken in the tunnels, with the drive wheels and rods, smoke and the headlight's beam drawn each frame. A barrel's blast always burns with plain orange fire (`Flame.tnt`) |
 | `COLORS` | The nine bot colours. Only the coloured parts change (the armour, the helmet's rim and chin piece, the lit soles); the black parts are shared. |
 
+### Bombs and power-ups
+
+Edit the Three.js profiles and curve in `tools/bomb-model.mjs`, run `npm run model:bomb` and commit `src/bombShape.ts` with the change. Only the cross sections, tilt and 49 points along the curve go into the game. `npm run check` detects a stale generated file and checks the normals, index bounds, model size, fuse timing and item set.
+
+Both cameras use `fuseShare`, `wickEnd` and `strand` in `src/bomb.ts`. The first lift switches the scale from `FUSE_TICKS` to `CARRY_FUSE_TICKS`. The spark moves along the curve, including between sample points, through the final 45 ticks of red warning. Top down uses `paintBomb` in `src/bombArt.ts`. First person and Behind use `bombMesh` in `src/bomb3d.ts` to turn the profiles into one indexed mesh. Its shader cuts back the braid, lights the owner band and samples Blackout's light map. The spark uses the existing effects batch.
+
+The symbols in `src/items.ts` are paths on a 100-unit grid. `ink` is the main silhouette, `cut` reveals the colour beneath it and `shine` adds fine highlights. Each tile is cached at 192, 96 and 48 pixels. An item on the ground costs one image draw plus its pulse.
+
 ### `src/firstperson.ts` and the optional camera
 
 `main.ts` mounts the personal view controls outside the host's rule panel and in Quick settings. It opens WebGL only when requested. The new canvas fits the arena's existing pixel grid. The transparent ghost canvas carries the compass, kit, tags and optional map. The scoreboard and chat keep their original layers. WebGL failure restores overhead drawing and controls.
 
 `Steering` takes the output of `Input.state()` for the local player. A direction change records a quarter turn or a half turn. Movement uses the target grid direction immediately. Only the picture eases toward it. The same translated input goes into local play or the ordinary online input packet. A fresh throw can request one direction to set facing. The camera reads the predicted picture from `shownWorld()`. `Follow` smooths samples using elapsed time and snaps on a teleport or a new target.
 
-`FirstPerson.frame` draws the arena and effects in at most three WebGL draws. One static mesh holds the sky, floor and exposed block faces. It changes when `groundKey` changes. The second mesh holds moving solids other than robots. The third holds transparent effects. The texture sheet is painted in code using the same map and item functions as the overhead game. Blackout uses `lights`, `flashLight`, `redFlash` and `isLit` from the game. Neither camera nor renderer writes to the world.
+`FirstPerson.frame` draws the arena and effects in at most three WebGL draws. One static mesh holds the sky, floor and exposed block faces. It changes when `groundKey` changes. The second mesh holds moving arena objects. The third holds transparent effects. Two additional batches use `src/modelBatch.ts` for all visible robots and bombs, one draw per model on hardware with instancing. The fallback draws the same geometry per object. The texture sheet is painted in code using the same map and item functions as the overhead game. Blackout uses `lights`, `flashLight`, `redFlash` and `isLit` from the game. Neither camera nor renderer writes to the world.
 
 The first-person robot uses `src/robot3d.ts`. `robotMesh` builds an indexed mesh from cross sections once for each WebGL context. `RobotModels` shares it across players, decoys and the horde. A single instanced draw handles all robots that may be visible. Without `ANGLE_instanced_arrays` it draws the same mesh once per visible robot. The shader poses the arms, legs and crown, draws the curved glass and light strip, and samples the same Blackout lighting as the arena. `HEAD_TOP` sets both model height and the sight line for names. The overhead sprites stay in `robot.ts`.
 
 Run `npm run check` for the model bounds, controls, visibility, smoothing and throw tests. After the build, `python3 tools/firstperson-check.py` plays CPU matches at the regular and expanded sizes, checks touch gestures, special camera states and the fallback. With Wrangler running, set `URL=http://127.0.0.1:8787/` to include a two-page room with mixed views and checksums.
 
-Set `CHAINS=1` for six chain reactions each at 1× and 3× density. The test sets up nine bombs in open lanes, shortens the centre fuse and lets the normal rules trigger the rest. It prints the frame rate while flames are visible and checks that the renderer uses at most three arena draws and one instanced robot draw per frame. The measured rate depends on the browser and its graphics hardware. Check Settings › Graphics › Smoothness after a busy round on a phone too.
+Set `CHAINS=1` for six chain reactions each at 1× and 3× density. The test sets up nine bombs in open lanes, shortens the centre fuse and lets the normal rules trigger the rest. It prints the frame rate while flames are visible and checks that the renderer uses at most three arena draws, one instanced robot draw and one instanced bomb draw per frame. The measured rate depends on the browser and its graphics hardware. Check Settings › Graphics › Smoothness after a busy round on a phone too.
 
 ### `src/audio.ts`: sound
 
@@ -314,8 +322,8 @@ bugs). What was measured, and what to keep to:
   a frame, and each frame only draws them turned, sunk and faded, with the dust laid over each outline as a plain
   fill: 40 to 45% less there at a phone's tile sizes, and no clipping at all, which is the slow part on a phone's
   graphics chip. It looks the same (compared frame by frame). Do not go back to clipping each stone every frame.
-- **Bombs**: their three gradients are made once per canvas, in the bomb's own units (`bombLook`), not three for
-  every bomb in every frame.
+- **Bombs** reuse a shell for each owner colour, a single braided rope, its outline at each tick and the glow
+  at the tip. The first-person mesh stays on the GPU. Only the instance data changes each frame.
 - **The CPU players and the rules** make the same decisions as before, checked tick by tick: a bench plays 30
   rounds of eight Hard CPU players on every map and fingerprints every tick's world (`worldHash`); the fingerprint
   did not change. On the Factory they think about a fifth less: the belts are read without making an array each

@@ -87,7 +87,7 @@ Each brick hides at most one power-up. You pick one up by standing on its tile. 
 | Overclock (chip with a bolt) | Top speed for 4 seconds, then slower than the starting speed while you cool down for 4 seconds. See Overclock below | |
 | Scrambler (crossed arrows) | A penalty: for 6 seconds every direction you press is turned round (up walks down, left walks right). See Scrambler below | |
 
-<img src="screenshots/power-ups.png" width="560" alt="The power-ups in a row: bomb, flame, speed, boot, glove, shield, curse, laptop, decoy and trip wire. Below them, a robot inside a shield ring, a cursed robot with a small skull over its head, a robot with both, and a ring flying outward from a robot whose shield has just taken a blast">
+<img src="screenshots/power-ups.png" width="560" alt="The top row shows bomb, flame, speed, boot, glove, shield and curse. The second shows laptop, decoy, trip wire, bubble, overclock, scrambler and flashlight. Below them, a robot inside a shield ring, a cursed robot with a small skull over its head, a robot with both, and a ring flying outward from a robot whose shield has just taken a blast">
 
 ### How rare each one is
 

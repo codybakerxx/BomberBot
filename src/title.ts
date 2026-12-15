@@ -36,8 +36,8 @@ const BACK_OUT = 0.64;
 /** The arena behind them is drawn in tiles this share of your robot's tile. */
 const FLOOR_TILE = 0.3;
 /** The bomb, as a share of your robot's tile, and where its ball sits from your robot's feet. */
-const BOMB_SIZE = 0.56;
-const BOMB_AT: [number, number] = [-0.42, 0.1];
+const BOMB_SIZE = 0.62;
+const BOMB_AT: [number, number] = [-0.44, 0.13];
 /** How much of the fuse is left: the spark burns there, flickering, but never reaches the cap. */
 const FUSE_LEFT = 0.72;
 
@@ -153,6 +153,136 @@ function drawBackdrop(g: Ctx, W: number, H: number, sc: Scene, me: BotColor, sta
   g.fillRect(0, 0, W, H);
   g.globalAlpha = 1;
   g.globalCompositeOperation = 'source-over';
+  if (!bare) launchStage(g, sc, me);
+}
+
+/** Painted once with the arena. Rings and floor pick up the colours of the
+ * actual robots. No animation work or extra compositor layer while the title is open. */
+function launchStage(c: Ctx, sc: Scene, me: BotColor): void {
+  const [left, right] = rivalsOf(me);
+  const circle = Math.PI * 2;
+  c.save();
+  c.translate(sc.x, sc.y);
+  c.scale(sc.S, sc.S);
+  function glow(x: number, y: number, w: number, h: number, color: string, strength: number) {
+    c.save();
+    c.translate(x, y);
+    c.scale(w, h);
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+    g.addColorStop(0, color);
+    g.addColorStop(1, color + '00');
+    c.globalAlpha = strength;
+    c.fillStyle = g;
+    c.fillRect(-1, -1, 2, 2);
+    c.restore();
+  }
+
+  // Staggered pools of light, reflected in the dark floor below the robots.
+  glow(0, -0.64, 2.08, 1.75, '#283c70', 0.8);
+  glow(0, -0.59, 1.28, 1.06, '#040a22', 0.88);
+  const stations: [number, number, number, string][] = [
+    [-BACK_OUT, -BACK_RISE, 0.72, left.glow],
+    [BACK_OUT, -BACK_RISE, 0.72, right.glow],
+    [0, 0, 1, me.glow],
+  ];
+  for (const [x, y, h, col] of stations) glow(x, y - h * 0.58, h * 0.64, h * 0.85, col, 0.29);
+
+  // A segmented dial behind the line-up. The middle stays open for the waving arm.
+  c.save();
+  c.translate(0, -0.5);
+  for (const [radius, ink] of [
+    [0.79, '#a9ceff41'],
+    [0.88, '#95bffe26'],
+    [1.06, '#a9cbff15'],
+  ] as const) {
+    c.beginPath();
+    c.arc(0, 0, radius, Math.PI, 2 * Math.PI);
+    c.strokeStyle = ink;
+    c.lineWidth = 0.004;
+    c.stroke();
+  }
+  for (let i = 0; i <= 72; i++) {
+    c.save();
+    c.rotate((i * Math.PI) / 72);
+    c.fillStyle = i % 6 ? '#d4e8ff47' : '#ffdc9fb5';
+    c.fillRect(-0.865, -0.003, i % 6 ? 0.018 : 0.046, 0.006);
+    c.restore();
+  }
+  for (const side of [-1, 1]) {
+    c.save();
+    c.scale(side, 1);
+    c.beginPath();
+    c.arc(0, 0, 0.795, -1.27, -0.92);
+    c.strokeStyle = side < 0 ? left.glow : right.glow;
+    c.lineWidth = 0.011;
+    c.stroke();
+    c.restore();
+  }
+  c.restore();
+  for (let i = 0; i < 112; i++) {
+    const x = hash(i, 94) * 2.55 - 1.275,
+      y = -hash(i, 123) * 1.97;
+    const w = 0.003 + hash(i, 44) ** 5 * 0.014,
+      col = i % 4 ? '#d1e7ff' : '#ffce81';
+    c.fillStyle = col + (i % 5 ? '79' : 'd6');
+    c.beginPath();
+    c.arc(x, y, w * 0.5, 0, circle);
+    c.fill();
+    if (w > 0.013) glow(x, y, w * 4, w * 4, col, 0.36);
+  }
+
+  const deck = c.createLinearGradient(0, -0.32, 0, 0.59);
+  deck.addColorStop(0, '#0b132600');
+  deck.addColorStop(0.22, '#111c33f2');
+  deck.addColorStop(0.58, '#101d38');
+  deck.addColorStop(1, '#06091500');
+  c.fillStyle = deck;
+  c.fillRect(-1.6, -0.32, 3.2, 0.91);
+  c.lineWidth = 0.003;
+  c.strokeStyle = '#a2c8ff26';
+  c.beginPath();
+  for (let i = -7; i <= 7; i++) {
+    c.moveTo(i * 0.14, -0.21);
+    c.lineTo(i * 0.47, 0.43);
+  }
+  for (const y of [-0.17, -0.07, 0.05, 0.23, 0.43]) {
+    c.moveTo(-1.22, y);
+    c.lineTo(1.22, y);
+  }
+  c.stroke();
+
+  for (const [x, y, h, col] of stations) {
+    glow(x, y, h * 0.77, h * 0.24, col, 0.34);
+    c.save();
+    c.translate(x, y);
+    c.scale(h, h * 0.246);
+    c.beginPath();
+    c.ellipse(0, 0.061, 0.47, 0.47, 0, 0, circle);
+    c.fillStyle = '#050918';
+    c.fill();
+    c.beginPath();
+    c.arc(0, 0, 0.46, 0, circle);
+    c.fillStyle = '#17233d';
+    c.fill();
+    c.strokeStyle = col + '9a';
+    c.lineWidth = 0.009;
+    c.stroke();
+    c.beginPath();
+    c.arc(0, 0, 0.396, 0, circle);
+    c.strokeStyle = col;
+    c.lineWidth = 0.021;
+    c.stroke();
+    c.beginPath();
+    c.arc(0, 0, 0.331, 0, circle);
+    c.strokeStyle = col + '65';
+    c.lineWidth = 0.009;
+    c.stroke();
+    c.fillStyle = '#090f20';
+    c.fill();
+    c.restore();
+    glow(x, y + h * 0.055, h * 0.41, h * 0.093, col, 0.43);
+  }
+  c.restore();
 }
 
 const backdrop = document.createElement('canvas');

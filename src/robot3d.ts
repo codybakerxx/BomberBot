@@ -1,3 +1,5 @@
+import { ModelBatch } from './modelBatch';
+
 /**
  * First person's version of the robot in robot.ts. Use one indexed model for every colour and pose.
  * The mesh is made once, in thousandths of the standing height. X runs across the chest, Y points
@@ -368,117 +370,12 @@ void main() {
   gl_FragColor = vec4(c,1.);
 }`;
 
-/** Instance attributes are the only data sent per player per frame. On older WebGL implementations
- * a constant attribute per player can draw the exact same model without ANGLE_instanced_arrays. */
-export class RobotModels {
-  private readonly mesh: WebGLBuffer;
-  private readonly elements: WebGLBuffer;
-  private readonly instances: WebGLBuffer;
-  private readonly program: WebGLProgram;
-  private readonly ext: ANGLE_instanced_arrays | null;
-  private readonly count: number;
-  private readonly uniforms: Record<string, WebGLUniformLocation | null> = {};
-  private data = new Float32Array(12 * 24);
-  private used = 0;
-
-  constructor(
-    private gl: WebGLRenderingContext,
-    private lightTiles: number,
-  ) {
-    const p = (this.program = gl.createProgram()!);
-    for (const [type, src] of [
-      [gl.VERTEX_SHADER, VERTEX],
-      [gl.FRAGMENT_SHADER, FRAGMENT],
-    ] as const) {
-      const shader = gl.createShader(type)!;
-      gl.shaderSource(shader, src);
-      gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) || 'Robot shader');
-      gl.attachShader(p, shader);
-      gl.deleteShader(shader);
-    }
-    ['position', 'normal', 'part', 'origin', 'paint', 'motion'].forEach((name, i) => gl.bindAttribLocation(p, i, name));
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'Robot model');
-    for (const name of ['eye', 'axes', 'lens', 'mist', 'daylight', 'lightmap', 'lightScale']) this.uniforms[name] = gl.getUniformLocation(p, name);
-    this.ext = gl.getExtension('ANGLE_instanced_arrays');
-    const { vertices, indices } = robotMesh();
-    this.count = indices.length;
-    this.mesh = gl.createBuffer()!;
-    this.instances = gl.createBuffer()!;
-    this.elements = gl.createBuffer()!;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.mesh);
-    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.elements);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+export class RobotModels extends ModelBatch {
+  constructor(gl: WebGLRenderingContext, lightTiles: number) {
+    super(gl, lightTiles, robotMesh(), VERTEX, FRAGMENT);
   }
 
   add(x: number, y: number, z: number, dx: number, dy: number, step: number | null, color: number, crown: boolean, reach = 0): void {
-    const i = this.used;
-    if (i === this.data.length) {
-      const next = new Float32Array(i * 2);
-      next.set(this.data);
-      this.data = next;
-    }
-    const a = this.data;
-    a[i] = x;
-    a[i + 1] = y;
-    a[i + 2] = z;
-    a[i + 3] = step === null ? 0 : Math.sin(step);
-    a[i + 4] = (color >> 16) / 255;
-    a[i + 5] = ((color >> 8) & 255) / 255;
-    a[i + 6] = (color & 255) / 255;
-    a[i + 7] = +crown;
-    a[i + 8] = dx;
-    a[i + 9] = dy;
-    a[i + 10] = reach;
-    a[i + 11] = step === null ? 0 : Math.cos(step);
-    this.used += 12;
-  }
-
-  draw(x: number, y: number, z: number, cos: number, sin: number, tilt: number, lens: number, aspect: number, mist: number, daylight: number): void {
-    if (!this.used) return;
-    const gl = this.gl,
-      u = this.uniforms,
-      ext = this.ext;
-    gl.useProgram(this.program);
-    gl.uniform3f(u.eye, x, y, z);
-    gl.uniform4f(u.axes, cos, sin, Math.cos(tilt), Math.sin(tilt));
-    gl.uniform2f(u.lens, lens, lens * aspect);
-    gl.uniform1i(u.lightmap, 1);
-    gl.uniform1f(u.lightScale, 1 / this.lightTiles);
-    gl.uniform3f(u.mist, (mist >> 16) / 255, ((mist >> 8) & 255) / 255, (mist & 255) / 255);
-    gl.uniform1f(u.daylight, daylight);
-    gl.enable(gl.CULL_FACE);
-    // Local +Y points towards the viewer in the front view, reversing the arena winding.
-    gl.frontFace(gl.CW);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.mesh);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.elements);
-    for (let i = 0; i < 3; i++) {
-      gl.enableVertexAttribArray(i);
-      gl.vertexAttribPointer(i, 3, gl.FLOAT, false, STRIDE * 4, i * 12);
-    }
-    if (ext) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.instances);
-      gl.bufferData(gl.ARRAY_BUFFER, this.data.subarray(0, this.used), gl.STREAM_DRAW);
-      for (let i = 3; i < 6; i++) {
-        gl.enableVertexAttribArray(i);
-        gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 48, (i - 3) * 16);
-        ext.vertexAttribDivisorANGLE(i, 1);
-      }
-      ext.drawElementsInstancedANGLE(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0, this.used / 12);
-      for (let i = 3; i < 6; i++) {
-        ext.vertexAttribDivisorANGLE(i, 0);
-        gl.disableVertexAttribArray(i);
-      }
-    } else {
-      for (let i = 0; i < this.used; i += 12) {
-        for (let j = 0; j < 3; j++) gl.vertexAttrib4fv(j + 3, this.data.subarray(i + 4 * j, i + 4 * j + 4));
-        gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
-      }
-    }
-    gl.frontFace(gl.CCW);
-    gl.disable(gl.CULL_FACE);
-    this.used = 0;
+    this.queue(x, y, z, step === null ? 0 : Math.sin(step), color, +crown, dx, dy, reach, step === null ? 0 : Math.cos(step));
   }
 }

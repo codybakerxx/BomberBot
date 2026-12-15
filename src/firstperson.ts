@@ -16,6 +16,8 @@ import {
 import type { MapId, Prefs } from './setup';
 import type { PadSwipe } from './input';
 import { HEAD_TOP, RobotModels } from './robot3d';
+import { BombModels } from './bomb3d';
+import { fuseShare, WARNING_TICKS, wickEnd } from './bomb';
 
 const CARDINAL: Dir[] = [1, 4, 2, 3];
 const QUARTER = Math.PI / 2;
@@ -902,22 +904,6 @@ class Batch {
     if (z > 0.04) this.flat(x, y, z, w, d, tile, color, 0.49);
   }
 
-  /** Low-poly iron ball. Shade each vertex so the highlight rolls over the surface. */
-  bomb(x: number, y: number, z: number, r: number, color: number, fuse: number): void {
-    const put = (i: number, j: number): void => {
-      const a = i * Math.PI / 5, b = j * Math.PI / 6;
-      const dx = Math.sin(b) * Math.cos(a), dy = Math.sin(b) * Math.sin(a), dz = Math.cos(b);
-      const lit = Math.max(0, dz * 0.8 - dx * 0.5 - dy * 0.3);
-      this.point(x + r * dx, y + r * dy, z + r * dz, 64, 64, 0x576581, 0.16 + lit * 0.6 + lit ** 12 * 1.65, 1);
-    };
-    for (let i = 0; i < 10; i++) for (let j = 0; j < 6; j++) {
-      put(i,j); put(i+1,j); put(i,j+1);
-      put(i,j+1); put(i+1,j); put(i+1,j+1);
-    }
-    this.box(x, y, z + r * 0.89, 0.23, 0.23, 0.09, color);
-    this.box(x, y, z + r + 0.04, 0.04, 0.04, fuse, 0xc59961);
-    this.box(x, y, z + r + fuse, 0.075, 0.075, 0.08, 0xffec92);
-  }
 }
 
 function scenery(b: Batch, w: World): void {
@@ -1166,6 +1152,7 @@ export class FirstPerson {
   private sheet!: HTMLCanvasElement;
   private readonly arena: WebGLProgram;
   private readonly models: RobotModels;
+  private readonly bombs: BombModels;
   private fog = 0;
   private built: Batch;
   private live: Batch;
@@ -1185,6 +1172,7 @@ export class FirstPerson {
   constructor(private gl: WebGLRenderingContext) {
     const p = this.arena = program(gl);
     this.models = new RobotModels(gl, TILES);
+    this.bombs = new BombModels(gl, TILES);
     this.attrs = ['pos', 'uv', 'tint'].map(n => gl.getAttribLocation(p, n));
     for (const i of this.attrs) gl.enableVertexAttribArray(i);
     for (const k of ['eye', 'axes', 'lens', 'mist', 'daylight']) this.loc[k] = gl.getUniformLocation(p, k);
@@ -1288,6 +1276,7 @@ export class FirstPerson {
     this.objects(w, p, time, prefs, crown);
     this.draw(this.live);
     this.models.draw(x, y, z, this.cos, this.sin, this.tilt, this.lens, width / height, this.fog, w.dark ? day : -1);
+    this.bombs.draw(x, y, z, this.cos, this.sin, this.tilt, this.lens, width / height, this.fog, w.dark ? day : -1);
     g.useProgram(this.arena);
     g.enable(g.BLEND);
     g.depthMask(false);
@@ -1335,6 +1324,41 @@ export class FirstPerson {
     const depth = ahead * Math.cos(this.tilt) + (this.cam.z - z - 0.62) * Math.sin(this.tilt);
     if (depth < -0.81 || Math.abs(across) * this.lens > depth + 0.81 * Math.hypot(1, this.lens)) return;
     this.models.add(x, y, z, DX[facing || 2], DY[facing || 2], walk, ink(c.body), crown, reach);
+  }
+
+  /** All the metal and the rope go in one indexed draw. Sparks use the existing effects batch. */
+  private bomb(x: number, y: number, z: number, r: number, color: number, share: number, heat: number, t: number): void {
+    const dx = x - this.cam.x,
+      dy = y - this.cam.y;
+    const depth = (dx * this.sin - dy * this.cos) * Math.cos(this.tilt) + (this.cam.z - z) * Math.sin(this.tilt);
+    if (depth < -0.96 || Math.abs(dx * this.cos + dy * this.sin) * this.lens > depth + 0.96 * Math.hypot(1, this.lens)) return;
+    const tip = wickEnd(share),
+      glow = 0.91 + 0.15 * Math.sin(t * 54) + 0.12 * Math.sin(t * 97);
+    this.bombs.add(x, y, z, r, color, share, tip.x, tip.z, heat, glow);
+    // Offset the light towards the eye so the cord never hides its own glowing tip.
+    const sx = x + r * (tip.x * this.cos - 0.13 * this.sin);
+    const sy = y + r * (tip.x * this.sin + 0.13 * this.cos),
+      sz = z + r * (tip.z + 0.045);
+    const halo = r * glow * (1.44 + heat);
+    this.billboard(sx, sy, sz - halo / 2, halo, halo, HALO, 0xff600c, 0.6, 1.45);
+    this.billboard(sx, sy, sz - 0.22 * r, 0.44 * r, 0.44 * r, HALO, 0xffd548, 1, 1.6);
+    this.billboard(sx, sy, sz - 0.13 * r, 0.26 * r, 0.26 * r, HALO, WHITE_INK);
+    if (depth > 5) return;
+    for (let i = 0; i < 8; i++) {
+      const age = (t * 4.3 + i / 8) % 1,
+        a = i * 2.4 + Math.sin(Math.floor(t * 4.3 + i / 8) * 7 + i) * 0.64;
+      const u = Math.cos(a),
+        v = Math.sin(a),
+        l = (0.12 + age * 0.68) * r;
+      const ox = sx + this.cos * u * l,
+        oy = sy + this.sin * u * l,
+        oz = sz + v * l + age * r * (0.32 - 0.27 * age);
+      const w = r * 0.025,
+        len = r * (0.29 - 0.16 * age);
+      this.fx.point(ox - this.cos * v * w, oy - this.sin * v * w, oz + u * w, 64, 64, 0xffda69, 1, 1 - age);
+      this.fx.point(ox + this.cos * v * w, oy + this.sin * v * w, oz - u * w, 64, 64, 0xffefb3, 1, 1 - age);
+      this.fx.point(ox + this.cos * u * len, oy + this.sin * u * len, oz + v * len, 64, 64, 0xff720c, 1, 1 - age);
+    }
   }
 
   private objects(w: World, p: Player, time: number, prefs: Prefs, crown: (i: number) => boolean): void {
@@ -1397,13 +1421,14 @@ export class FirstPerson {
       const z = bomb.state === 'held' ? 1.56 : bomb.state === 'air'
         ? 1.22 + 1.25 * Math.sin(Math.PI * bomb.flyT / (FLY_TICKS_PER_TILE * bomb.flyDist)) : 0.34;
       const col = ink(colorById(w.players[bomb.owner]?.colorId).glow);
-      const pulse = Math.sin(time * (bomb.fuse < 35 ? 33 : 12));
-      const fuse = 0.06 + Math.min(0.18, bomb.fuse * 0.0014);
+      const urgent = bomb.fuse < WARNING_TICKS;
+      const pulse = Math.sin(time * (urgent ? 33 : 12));
+      const heat = urgent ? (bomb.age % 8 < 4 ? .8 : .24) : 0;
       fx.flat(x, y, 0.026, 1, 1, SHADE, 0, 1, 0.95);
-      b.bomb(x, y, z, 0.33 + pulse * 0.022, col, fuse);
-      this.billboard(x, y, z + fuse, 0.72, 0.72, HALO, col, 0.85 + pulse * 0.15, 1.5);
+      this.bomb(x, y, z, .33 + pulse * .022, col, fuseShare(bomb), heat, time + Math.abs(bomb.id) * .13);
     }
-    for (const d of w.drops) b.bomb(d.x, d.y, 0.27 + d.t * 2.55 / DROP_TICKS, 0.25, ink(colorById(w.players[d.owner].colorId).glow), 0.08);
+    for (const d of w.drops) this.bomb(d.x, d.y, .27 + d.t * 2.55 / DROP_TICKS, .25,
+      ink(colorById(w.players[d.owner].colorId).glow), .24, 0, time);
     for (const flames of [w.flames, w.fakeFlames]) for (const f of flames) this.fire(w, f, time, prefs.orangeFire);
   }
 

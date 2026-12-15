@@ -1,6 +1,6 @@
 # BomberBot
 
-A top-down 2D bomber battle game for the browser, built for phones. You steer a little robot round a maze of bricks, drop bombs to blast paths open, collect power-ups and knock out the other bots. The last bot standing wins.
+A browser bomber battle game built for phones. You steer a little robot round a maze of bricks, drop bombs to blast paths open, collect power-ups and knock out the other bots. The last bot standing wins.
 
 It is a personal project for playing with friends.
 
@@ -13,13 +13,13 @@ It is a personal project for playing with friends.
 
 ## Where it stands
 
-Steps 1 to 3 of 7 are built: one arena to get the feel of the game right, CPU players to play it against, and a round timer with falling blocks so every round ends.
+Open **Match › View** to switch between **Top down** (default), **First person** and **Behind**. In every view the glowing band shows who dropped a bomb. Watch the braided fuse burn down and the shell flash red just before the blast.
 
 Working today:
 
-- One arena with solid blocks and breakable bricks, a new layout every round
+- Five maps with three arena sizes and a new layout every round
 - A glossy armoured robot in nine colours, drawn in code (no image files), seen from the front, back and sides as it walks
-- Bombs, blasts, chain reactions and seven power-ups, two of them very rare
+- Bombs, blasts, chain reactions and 14 power-up icons shared across all views
 - Kicking bombs, and lifting and throwing them
 - Touch controls made for one thumb on each side, steered with the left or the right thumb, with a swipe pad that can be matched to your own thumb
 - Nine robots, one per colour, each with a name (Auric, Onyx, Fizz, Volt, Blaze, Tango, Frost, Gizmo, Vortex), and a box for your own name
@@ -38,7 +38,7 @@ Working today:
 
 - Online play with friends by room code, at https://bomberbot.bomberbot.workers.dev ([docs/ONLINE.md](docs/ONLINE.md))
 
-Not built yet: teams. The plan is in [docs/ROADMAP.md](docs/ROADMAP.md).
+See [the roadmap](docs/ROADMAP.md) for plans and design decisions.
 
 ## How to play
 
@@ -51,7 +51,9 @@ Be the last bot standing, and win the most rounds. Tap **Local**, set up the mat
 | Lift a bomb, then throw it | **B**, then **B** again (needs the glove) | Shift |
 | Pause and open the menu | The three bars at the top right, then **Resume** | Escape |
 
-Power-ups are hidden under some bricks:
+Open the **Key** during a match to see what the icons mean. Power-ups are hidden under some bricks.
+
+![Power-up icons and robot status effects](docs/screenshots/power-ups.png)
 
 | Power-up | What it does |
 |---|---|
@@ -61,7 +63,14 @@ Power-ups are hidden under some bricks:
 | Boot | Run into a bomb to kick it sliding away |
 | Glove | Lift a bomb with B and throw it. A lifted bomb goes off after 3 seconds, even in your hands |
 | Shield (very rare) | The next blast does not knock you out. Wears off after 30 seconds |
-| Skull (very rare) | A curse, not a gift: you walk slower than the starting speed for 8 seconds |
+| Skull | A curse slows you down for 8 seconds |
+| Laptop | B lets you fly a plane. A drops its bomb |
+| Decoy | Two copies of your robot drop fake bombs for 15 seconds |
+| Trip wire | B strings a wire across a lane. Crossing it triggers a blast |
+| Bubble | Float safely for 6 seconds. You cannot drop bombs while floating |
+| Overclock | Run at top speed for 4 seconds, then slow down to cool off |
+| Scrambler | Reverses your controls for 6 seconds |
+| Flashlight | Lights three tiles around you for 15 seconds on Blackout |
 
 If the pad sometimes reads your swipes as the wrong direction, open **Settings › Controls** (the gear in the lobby, or Settings in the menu during a match) and move **Movement sensitivity**: Low for straight swipes, Medium (the usual), High if your quick swipes curve a lot. [How it works](docs/CONTROLS.md).
 
@@ -96,7 +105,11 @@ src/
   bindings.ts   which keys and buttons do what, to start with
   padnav.ts     getting round the menus with a controller
   remap.ts      changing keys and buttons in Settings
-  render.ts     all the drawing
+  render.ts     the top-down arena and shared drawing functions
+  firstperson.ts  First person and Behind cameras, input translation and WebGL drawing
+  modelBatch.ts   shared WebGL drawing for robot3d.ts and bomb3d.ts
+  bomb.ts       shared fuse timing and rope curves for bombArt.ts and bomb3d.ts
+  items.ts      all 14 item icons
   audio.ts      sound effects
   boom.ts       the bomb's blast, "Deep bomb noise 3" rebuilt in code
   title.ts      the title screen's picture: your robot waving, two rivals, a lit bomb
@@ -107,7 +120,7 @@ src/
   page.html     the page's markup and styles
 tests/          automatic checks of the rules, the swipe pad, the thumb maths and the CPU players
 experiments/    simulations used to tune the controls and measure the CPU players (not part of the game)
-tools/          a script that retakes the screenshots (optional)
+tools/          model generation, screenshots and browser checks
 docs/           the documents listed below
 build.mjs       builds everything into one file
 CLAUDE.md       notes for working on this project with Claude
@@ -132,7 +145,7 @@ CLAUDE.md       notes for working on this project with Claude
 
 - TypeScript, drawn on an HTML canvas. No game engine and no image or sound files.
 - The game rules are kept completely apart from drawing and input, so they can be tested without a browser and run on the server for online play.
-- The build produces a single HTML file of about 70 KB.
+- The game ships as one self-contained HTML file. Three.js is used only to generate the bomb profiles. Run `npm run model:bomb` after editing `tools/bomb-model.mjs`. The [code guide](docs/CODE-GUIDE.md#bombs-and-power-ups) explains how both views use them.
 - Directed and playtested by codybakerxx. The code is written with Claude, Anthropic's AI.
 
 ## Credits and notes
