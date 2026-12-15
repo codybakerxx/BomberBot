@@ -1153,18 +1153,21 @@ export const SHARPNESS = [
 /** The Sharpness a player has unless they pick another. */
 export const DEFAULT_SHARPNESS = 2;
 
-// Heights in hundredths of one block, horizontal field of view in degrees, turn speed in percent.
+// Heights in hundredths of one block, horizontal field of view and look down in degrees, turn speed in percent.
 export const CAMERA = {
   eyeHeight: { min: 85, max: 200, normal: 104 },
   fov: { min: 45, max: 130, normal: 75 },
   /** Behind view: how far behind the robot the camera sits, in hundredths of a tile */
   chaseBack: { min: 60, max: 320, normal: 160 },
   turnSpeed: { min: 50, max: 200, normal: 100 },
+  /** Look down (the owner's ask, 15 December 2026: look at the ground more, to see where bombs go): degrees the view
+   * tilts down on top of its usual slight tilt; 0 is as before (firstperson.ts `cameraTilt`) */
+  lookDown: { min: 0, max: 45, normal: 0 },
 } as const;
 
 /** First person's ways to steer (firstperson.ts `FpStyle`), in the order the View settings list them. */
-export const FP_STYLE_IDS = ['follow', 'auto', 'snap', 'corner', 'look', 'swipe'] as const;
-export const FP_STYLE_NAMES = ['Turn as you walk', 'Turn as you walk (auto)', 'Snap turns', 'Corner steering', 'Drag to look', 'Swipe to turn'];
+export const FP_STYLE_IDS = ['follow', 'auto', 'smart', 'snap', 'corner', 'look', 'swipe'] as const;
+export const FP_STYLE_NAMES = ['Turn as you walk', 'Turn as you walk (auto)', 'Turn as you walk (smart)', 'Snap turns', 'Corner steering', 'Drag to look', 'Swipe to turn'];
 
 /**
  * Turn as you walk's pull toward the four lanes (the owner's ask, 14 December 2026: the turn while moving, with a
@@ -1182,6 +1185,8 @@ export interface Prefs {
   /** how first person steers: one of FP_STYLE_IDS */
   fpStyle: (typeof FP_STYLE_IDS)[number];
   eyeHeight: number;
+  /** degrees the first-person view tilts down beyond its usual tilt (CAMERA.lookDown) */
+  lookDown: number;
   fov: number;
   turnSpeed: number;
   miniMap: boolean;
@@ -1217,7 +1222,7 @@ export interface Prefs {
 
 export function defaultPrefs(): Prefs {
   return {
-    firstPerson: false, chase: false, chaseBack: CAMERA.chaseBack.normal, lanePull: 0, fpStyle: 'follow', eyeHeight: CAMERA.eyeHeight.normal, fov: CAMERA.fov.normal,
+    firstPerson: false, chase: false, chaseBack: CAMERA.chaseBack.normal, lanePull: 0, fpStyle: 'follow', eyeHeight: CAMERA.eyeHeight.normal, lookDown: CAMERA.lookDown.normal, fov: CAMERA.fov.normal,
     turnSpeed: CAMERA.turnSpeed.normal, miniMap: false, rivalArrows: true,
     soundOn: true, volume: 80, muted: [], sharpness: DEFAULT_SHARPNESS, ghosts: true, orangeFire: false, calm: false, padShow: 100, keys: defaultKeys(), padKeys: defaultPad(), rumble: true, planeInverse: true,
   };
@@ -1234,6 +1239,7 @@ export function readPrefs(raw: unknown): Prefs {
     lanePull: clampInt(r.lanePull, 0, LANE_PULL_NAMES.length - 1, d.lanePull),
     fpStyle: FP_STYLE_IDS.find((id) => id === r.fpStyle) ?? d.fpStyle,
     eyeHeight: clampInt(r.eyeHeight, CAMERA.eyeHeight.min, CAMERA.eyeHeight.max, d.eyeHeight),
+    lookDown: clampInt(r.lookDown, CAMERA.lookDown.min, CAMERA.lookDown.max, d.lookDown),
     fov: clampInt(r.fov, CAMERA.fov.min, CAMERA.fov.max, d.fov),
     turnSpeed: clampInt(r.turnSpeed, CAMERA.turnSpeed.min, CAMERA.turnSpeed.max, d.turnSpeed),
     miniMap: r.miniMap === true,

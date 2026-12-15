@@ -14,6 +14,7 @@ import {
   softVariant, groundKey, type BotColor,
 } from './render';
 import type { MapId, Prefs } from './setup';
+import type { PadSwipe } from './input';
 import { HEAD_TOP, RobotModels } from './robot3d';
 
 const CARDINAL: Dir[] = [1, 4, 2, 3];
@@ -102,6 +103,17 @@ export const PULLS: Pull[] = [
 const SNAP_WALK = 0.22;
 /** Turn as you walk (auto): down pressed again within this long (s) turns round, as a double tap on the pad does */
 const DOWN_TWICE = 0.35;
+/**
+ * Turn as you walk (smart), walled in on both sides, a side swipe turns round; a quick small swipe on the pad keeps
+ * the plain quarter turn (the owner's ask, 15 December 2026, so a wall can still be faced on purpose). Small: the
+ * thumb went less than SMALL_SWIPE CSS px along the swipe (the pad reads a direction from 14 px; STICK_REACH is 56).
+ * Quick: let go within QUICK_SWIPE seconds of the pad reading it. A swipe that goes further turns round at once;
+ * one still down and short after QUICK_SWIPE turns round then. Claude's numbers, to be tried on the owner's phone.
+ */
+const SMALL_SWIPE = 30;
+const QUICK_SWIPE = 0.1;
+/** The view never tilts down further than this (radians, about 80°): Look down on a high camera stops short of straight down. */
+const MAX_TILT = 1.4;
 /** The four plain pad directions as an aim (AIM_STEPS steps clockwise from the screen's right), for a pad that gives no aim. */
 const AIM_OF_DIR: Record<number, number> = { 4: 0, 2: AIM_STEPS / 4, 3: AIM_STEPS / 2, 1: (AIM_STEPS * 3) / 4 };
 
@@ -113,6 +125,8 @@ const AIM_OF_DIR: Record<number, number> = { 4: 0, 2: AIM_STEPS / 4, 3: AIM_STEP
  * - auto: the pad moves as top down, turned to the view: walking, a side takes the next opening that way, as top
  *   down, and the view turns round the corner with you; standing (or with no opening ahead), a side turns a
  *   quarter turn on the spot. Up walks ahead, down backs up, a double tap on the pad turns round.
+ * - smart: auto, but walled in on both sides with the way back open (a corridor, a dead end), a side turns round
+ *   instead of a quarter turn into the wall; a quick small swipe still turns a quarter.
  * - snap: left and right swing the view a quarter turn, down turns round; held on, you walk the new way; up walks.
  * - corner: up runs down the lane; up and to a side takes the next opening that side and the view turns with it;
  *   a side alone turns a quarter turn on the spot, down turns round.
@@ -123,6 +137,21 @@ export type FpStyle = Prefs['fpStyle'];
 /** A pad direction as quarter turns from straight ahead: up 0, right 1, down 2, left -1. */
 const TURNS: Record<number, number> = { 1: 0, 4: 1, 2: 2, 3: -1 };
 const lane = (turns: number): Dir => CARDINAL[((turns % 4) + 4) % 4];
+
+/** The styles that move as top down and turn the view for you: Turn as you walk (auto) and (smart). */
+export function movesAsTopDown(style: FpStyle): boolean {
+  return style === 'auto' || style === 'smart';
+}
+
+/**
+ * How far the view looks down (radians): a little, and more the higher the camera is (`z`, in blocks), so a raised
+ * eye or Behind still sees the floor round the robot; plus Look down (`lookDown` degrees, Settings; the owner's ask,
+ * 15 December 2026: to see where bombs go), never past MAX_TILT unless the height alone tilts it further.
+ */
+export function cameraTilt(z: number, lookDown = 0): number {
+  const usual = 0.22 + Math.max(0, z - 1.04) * 0.235;
+  return Math.min(usual + (lookDown * Math.PI) / 180, Math.max(usual, MAX_TILT));
+}
 
 /**
  * The first-person camera and the translation of this player's directions. The camera's angle is local only:
@@ -182,6 +211,17 @@ export class Steering {
   private downAt = -Infinity;
   /** Turn as you walk (auto): a double tap on the pad asked to turn round (main.ts sets it from input.ts) */
   turnRound = false;
+  /** Turn as you walk (smart): whether a tile is floor with no bomb on it (main.ts sets it each frame); null: not known,
+   * and then smart turns as auto does */
+  free: ((x: number, y: number) => boolean) | null = null;
+  /** Turn as you walk (smart): the pad's latest swipe (input.ts `padSwipe`), set before each `read`. Null, or one in
+   * another direction than the side asked for, when the side comes from keys or a controller. */
+  swipe: PadSwipe | null = null;
+  /** Turn as you walk (smart): the pad direction that asked for the side, and when; and whether its turn is waiting
+   * to see if it is a quick small swipe (a quarter turn) or not (round) */
+  private sideDir: Dir = 0;
+  private sideAt = -Infinity;
+  private waiting = false;
 
   reset(direction: Dir): void {
     this.base = CARDINAL.indexOf(direction || 2);
@@ -192,7 +232,7 @@ export class Steering {
     this.squaring = false;
     this.wayHeld = null;
     this.corner = 0;
-    this.cornered = this.asking = this.turnRound = false;
+    this.cornered = this.asking = this.turnRound = this.waiting = false;
     this.side = 0;
     this.downAt = -Infinity;
     this.lookedAt = -Infinity;
@@ -208,7 +248,7 @@ export class Steering {
     this.squaring = false;
     this.wayHeld = null;
     this.corner = this.side = 0;
-    this.cornered = this.asking = this.turnRound = false;
+    this.cornered = this.asking = this.turnRound = this.waiting = false;
   }
 
   /** The joystick, right and down (see `joy`), or null with nothing held. */
@@ -252,7 +292,58 @@ export class Steering {
 
   /** The styles whose camera glides on the spring (Snap turns and Corner steering turn by whole lanes, gliding). */
   private springy(): boolean {
-    return this.spinning() || this.style === 'snap' || this.style === 'corner' || this.style === 'auto';
+    return this.spinning() || this.style === 'snap' || this.style === 'corner' || movesAsTopDown(this.style);
+  }
+
+  /**
+   * Turn as you walk (smart): the robot's square is walled in across the camera's lane, left and right both blocked
+   * (a block, a brick, a bomb, the outer wall), and the way back is open: a corridor, or a dead end. Not known (no
+   * `free`): no.
+   */
+  private walledIn(p: Player): boolean {
+    const free = this.free;
+    if (!free) return false;
+    const x = Math.round(p.x), y = Math.round(p.y), here = Math.round(this.target / QUARTER);
+    const open = (turns: number): boolean => {
+      const d = lane(here + turns);
+      return free(x + DX[d], y + DY[d]);
+    };
+    return !open(1) && !open(-1) && open(2);
+  }
+
+  /**
+   * Turn as you walk (smart), running: whether the rules' own lane turn (sim.ts movePlayer) has an opening to take on
+   * the side asked for (`corner`): beside the tile the robot is crossing (so one just passed counts) or beside any
+   * tile ahead, before its lane is blocked. Not known: yes (it then asks the rules, as auto does).
+   */
+  private openingAhead(p: Player): boolean {
+    const free = this.free, h = p.heading, d = this.corner;
+    if (!free || !h || DX[d] * DX[h] + DY[d] * DY[h] !== 0) return true;
+    let x = DX[h] > 0 ? Math.floor(p.x) : DX[h] < 0 ? Math.ceil(p.x) : Math.round(p.x);
+    let y = DY[h] > 0 ? Math.floor(p.y) : DY[h] < 0 ? Math.ceil(p.y) : Math.round(p.y);
+    for (let n = 0; n < 32; n++, x += DX[h], y += DY[h]) {
+      if (n && !free(x, y)) return false; // (the robot's own tile may hold the bomb it just dropped)
+      if (free(x + DX[d], y + DY[d])) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Where a side would turn the view on the spot, how many quarter turns it turns (to the right; left is less than 0):
+   * the side's own quarter turn, or in Turn as you walk (smart) when walled in (`walledIn`) round, by way of that side
+   * (the owner's ask, 15 December 2026: there a side swipe almost always means "turn round"). There a quick small
+   * swipe on the pad keeps the quarter turn: null while a short swipe is still down and too new to tell. `ended`: the
+   * swipe asking for the side has just been let go.
+   */
+  private spotTurn(p: Player, time: number, ended = false): number | null {
+    const quarter = this.side, round = 2 * this.side;
+    if (this.style !== 'smart' || !this.walledIn(p)) return quarter;
+    const s = this.swipe;
+    // keys and a controller have no size to read: always round (Q and E, LB and RB still turn a quarter)
+    if (!s || s.dir !== this.sideDir) return ended ? quarter : round; // (ended: it was the pad's; a new touch since)
+    if (s.far >= SMALL_SWIPE) return round;
+    if (ended || !s.down) return quarter;
+    return time - this.sideAt >= QUICK_SWIPE ? round : null;
   }
 
   /** A drag or the stick: radians to the right, applied at once. */
@@ -264,11 +355,13 @@ export class Steering {
     if (Math.abs(this.target / QUARTER - this.base) > LANE_SWITCH) {
       this.base = Math.round(this.target / QUARTER);
       this.held = 0; // turn as you walk: the held direction is read afresh from the new lane
+      this.waiting = false;
     }
   }
 
   /** Quarter turns to the right (a quick swipe, Q and E, a controller's shoulder buttons). */
   turn(quarters: number, time: number): void {
+    this.waiting = false;
     if (this.spinning()) {
       // a quarter turn from wherever you look (this style never snaps to a lane)
       this.target += quarters * QUARTER;
@@ -376,7 +469,7 @@ export class Steering {
   read(raw: PlayerInput, p: Player, time: number): PlayerInput {
     if (!p.alive || p.flying) {
       this.held = this.walking = this.turning = this.going = 0;
-      this.squaring = false;
+      this.squaring = this.waiting = false;
         return raw; // the wall and the plane have their own controls
     }
     const { a, b } = raw;
@@ -456,13 +549,17 @@ export class Steering {
         walk = !ahead ? 0 : this.asking ? this.corner : this.facing;
         break;
       }
-      case 'auto': {
+      case 'auto':
+      case 'smart': {
         // The owner's ask (15 December 2026): Turn as you walk that moves as top down does and turns the view for
         // you. The pad reads as in top down, from the camera: up runs ahead; a side while running takes the next
         // opening on that side (the rules' own lane turns, stepping back half a tile to one just passed) and the
         // view turns into the new lane as the robot does; standing, or with no opening before the robot stops, a
         // side turns on the spot (so between two blocks you can face either), and held on it walks that way after
         // SNAP_WALK. Down backs up, still looking ahead. A double tap on the pad (or down twice) turns round.
+        // Smart (his next ask, the same day) is the same, but a side that would turn on the spot where the robot is
+        // walled in on both sides turns round instead (`spotTurn`); running there with no opening ahead on that side
+        // (so the rules would only stop), it turns round at once rather than running on to stop and face the wall.
         let round = this.turnRound;
         this.turnRound = false;
         const t = dir ? TURNS[dir] : 0;
@@ -476,7 +573,7 @@ export class Steering {
           this.base = Math.round(this.target / QUARTER) + 2;
           this.target = this.base * QUARTER;
           this.corner = this.side = 0;
-          this.asking = this.cornered = false;
+          this.asking = this.cornered = this.waiting = false;
           if (dir) {
             // the press that turned round doesn't also walk: lift or ask for another way
             this.muted = dir;
@@ -485,23 +582,37 @@ export class Steering {
           walk = 0;
           break;
         }
-        const turnSpot = (): void => {
-          this.base = Math.round(this.target / QUARTER) + this.side;
+        const turnSpot = (quarters: number): void => {
+          this.base = Math.round(this.target / QUARTER) + quarters;
           this.target = this.base * QUARTER;
           this.cornered = true;
-          this.asking = false;
+          this.asking = this.waiting = false;
           this.turnedAt = time;
         };
+        // turn on the spot, or (smart) wait a moment to see whether a short swipe is a quick small one
+        const spot = (): void => {
+          const quarters = this.spotTurn(p, time);
+          if (quarters !== null) turnSpot(quarters);
+          else {
+            this.waiting = true;
+            this.asking = false;
+          }
+        };
         if (fresh) {
+          // (smart) a swipe whose turn was waiting was let go before it went far: a quick small one, a quarter turn.
+          // Read another way while still down (the pad's first read put right, more swipe said up), it never was a side.
+          if (this.waiting && !dir) turnSpot(this.spotTurn(p, time, true) ?? this.side);
           this.corner = this.side = 0;
-          this.asking = this.cornered = false;
+          this.asking = this.cornered = this.waiting = false;
           if (Math.abs(t) === 1) {
             this.side = flipped ? -t : t;
+            this.sideDir = dir;
+            this.sideAt = time;
             this.corner = lane(this.base + this.side);
-            if (p.moving) this.asking = true;
-            else turnSpot();
+            if (p.moving && (this.style !== 'smart' || this.openingAhead(p) || !this.walledIn(p))) this.asking = true;
+            else spot();
           }
-        }
+        } else if (this.waiting) spot();
         if (this.asking) {
           // the robot turned off its lane to a side: the view follows it round
           const d = (((CARDINAL.indexOf(p.heading) - this.base) % 4) + 4) % 4;
@@ -511,7 +622,7 @@ export class Steering {
             this.cornered = true;
             this.asking = false;
             this.turnedAt = -Infinity; // still running: carry straight on down the new lane
-          } else if (!p.moving) turnSpot(); // stopped with no opening: face that way on the spot
+          } else if (!p.moving) spot(); // stopped with no opening: face that way on the spot (smart: or turn round)
         }
         if (t === 0 && dir) walk = this.facing;
         else if (t === 2) walk = lane(this.base + 2);
@@ -1140,7 +1251,7 @@ export class FirstPerson {
     cam.y = Math.min(w.h - 1.5, Math.max(0.5, this.eye.y + this.cos * back));
     cam.z = this.eye.z + (back ? CHASE_RISE + back * CHASE_CLIMB : 0);
     const { x, y, z } = cam;
-    this.tilt = 0.22 + Math.max(0, z - 1.04) * 0.235;
+    this.tilt = cameraTilt(z, prefs.lookDown);
     this.lens = 1 / Math.tan(prefs.fov * Math.PI / 360);
     g.viewport(0, 0, g.drawingBufferWidth, g.drawingBufferHeight);
     g.uniform3f(this.loc.eye, x, y, z);
@@ -1298,14 +1409,19 @@ export class FirstPerson {
 
   private fire(w: World, f: Flame, time: number, orange: boolean): void {
     const { cx: x, cy: y } = f;
-    // Cull whole tiles first. In the air we look down, including at tiles directly under the eye.
+    // Cull whole tiles first, by a ball round the flame and its glow on the floor (centred a block up, 1.5 across
+    // each way) against the sides of the view: right however far the view looks down (Look down, or a high camera),
+    // including at tiles under or a little behind the eye.
     const dx = x - this.cam.x, dy = y - this.cam.y, ahead = dx * this.sin - dy * this.cos;
-    if (ahead < -1.4 || Math.abs(dx * this.cos + dy * this.sin) > (ahead + this.cam.z * Math.sin(this.tilt)) / this.lens + 1.65) return;
+    const depth = ahead * Math.cos(this.tilt) + (this.cam.z - 1) * Math.sin(this.tilt);
+    if (depth < -1.5 || Math.abs(dx * this.cos + dy * this.sin) * this.lens > depth + 1.5 * Math.hypot(1, this.lens)) return;
     const color = orange || f.tnt || !w.players[f.owner] ? 0xff7628 : ink(colorById(w.players[f.owner].colorId).glow);
     const phase = time * 23 + 3 * x + y * 5;
     const h = Math.min(1, f.ttl / 8) * (1.52 + 0.21 * Math.sin(phase) + (f.kind === 'c' ? 0.49 : 0));
     const tile = FIRE + Math.floor(phase) % 6;
-    if (ahead > 0.4 || this.cam.z > 1.5) this.fx.flat(x, y, 0.032, 1.4, 1.4, HALO, color, 1.2, 0.75);
+    // (its glow on the floor, unless it is under the eye where a low, level view cannot see the floor; looking
+    // down, or from high up, it can)
+    if (ahead > 0.4 || this.cam.z > 1.5 || this.tilt > 0.5) this.fx.flat(x, y, 0.032, 1.4, 1.4, HALO, color, 1.2, 0.75);
     this.billboard(x, y, 0, 1.15, h, tile, color, -1, 1.12); // (only a little wider than a tile, so a blast in the next lane does not poke out through the wall between)
   }
 

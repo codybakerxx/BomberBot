@@ -1,12 +1,12 @@
 /** The camera is a client of the game. No DOM, GL or clocks needed for these checks. */
 import assert from 'node:assert/strict';
-import { fallHeight, Follow, ink, opening, seesHead, Steering } from '../src/firstperson';
+import { cameraTilt, fallHeight, Follow, ink, movesAsTopDown, opening, seesHead, Steering } from '../src/firstperson';
 import { HEAD_TOP, robotMesh } from '../src/robot3d';
 import { defaultPad } from '../src/bindings';
-import { aimOf, PadReader } from '../src/input';
-import { BACK, createWorld, DX, DY, FALL_TICKS, HARD, SOFT, step, type Dir, type PlayerInput } from '../src/sim';
+import { aimOf, Input, PadReader, type PadSwipe } from '../src/input';
+import { BACK, createWorld, DX, DY, FALL_TICKS, FLOOR, HARD, SOFT, step, tileAt, type Dir, type PlayerInput } from '../src/sim';
 import { packInput, unpackInput, worldHash } from '../src/net';
-import { defaultPrefs, readPrefs } from '../src/setup';
+import { CAMERA, defaultPrefs, FP_STYLE_IDS, FP_STYLE_NAMES, readPrefs } from '../src/setup';
 
 const arena = () => createWorld({ seed: 3, players: [{ colorId: 'gold' }, { colorId: 'blue' }], softDensity: 0, roundTicks: 0 });
 const press = (dir: Dir, a = false, b = false): PlayerInput => ({ dir, a, b });
@@ -42,6 +42,44 @@ const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-7, `${a} d
   const bad = readPrefs({ firstPerson: 'true', fpStyle: 'fly', eyeHeight: -10, fov: 170, turnSpeed: 0, chase: 1, chaseBack: 9999, lanePull: 99 });
   assert.deepEqual([bad.firstPerson, bad.fpStyle, bad.eyeHeight, bad.fov, bad.turnSpeed, bad.chase, bad.chaseBack, bad.lanePull], [false, "follow", 85, 130, 50, false, 320, 8]);
   assert.deepEqual([d.chase, d.chaseBack, d.lanePull], [false, 160, 0]);
+  // Look down (the owner's ask, 15 December 2026): saved, read back, kept within 0° to 45°, 0° for a save from before it
+  assert.equal(d.lookDown, 0);
+  assert.equal(readPrefs(JSON.parse(JSON.stringify({ ...d, lookDown: 30 }))).lookDown, 30);
+  assert.deepEqual([readPrefs({ lookDown: 99 }).lookDown, readPrefs({ lookDown: -8 }).lookDown, readPrefs({ lookDown: '20' }).lookDown, readPrefs({ lookDown: 12.6 }).lookDown], [45, 0, 0, 13]);
+  const old = { ...d } as Partial<typeof d>;
+  delete old.lookDown;
+  assert.equal(readPrefs(JSON.parse(JSON.stringify(old))).lookDown, 0);
+  assert.deepEqual([CAMERA.lookDown.min, CAMERA.lookDown.max, CAMERA.lookDown.normal], [0, 45, 0]);
+  // Turn as you walk (smart) is listed right after (auto), and both move as top down
+  assert.equal(FP_STYLE_IDS.indexOf('smart'), FP_STYLE_IDS.indexOf('auto') + 1);
+  assert.equal(FP_STYLE_NAMES[FP_STYLE_IDS.indexOf('smart')], 'Turn as you walk (smart)');
+  assert.equal(FP_STYLE_NAMES.length, FP_STYLE_IDS.length);
+  assert.equal(readPrefs({ fpStyle: 'smart' }).fpStyle, 'smart');
+  assert.deepEqual(FP_STYLE_IDS.filter(movesAsTopDown), ['auto', 'smart']);
+}
+
+// The view's tilt down: as before with Look down at 0°, Look down added on top, and never straight down.
+{
+  near(cameraTilt(1.04), 0.22);
+  near(cameraTilt(2.04), 0.22 + 0.235);
+  near(cameraTilt(1.04, 0), cameraTilt(1.04));
+  near(cameraTilt(1.04, 30), 0.22 + Math.PI / 6);
+  for (const z of [0.85, 1.04, 2, 3.7, 5.2]) {
+    let was = -Infinity;
+    for (let down = 0; down <= 45; down += 5) {
+      const tilt = cameraTilt(z, down);
+      assert.ok(tilt >= was && tilt < Math.PI / 2 - 0.1, `tilt ${tilt} at height ${z}, ${down}° down`);
+      was = tilt;
+    }
+  }
+  // tilted, a name's place on the screen is worked out from the same tilt as the picture (FirstPerson.visor): a
+  // head straight ahead at eye level is above the middle by the tilt, and one under the crosshair is in the middle
+  const tilt = cameraTilt(1.04, 35), st = Math.sin(tilt), ct = Math.cos(tilt);
+  const screen = (ahead: number, up: number) => { const depth = ahead * ct - up * st; return [depth, (ahead * st + up * ct) / depth]; };
+  near(screen(3, 0)[1], Math.tan(tilt));
+  const [depth, y] = screen(Math.cos(tilt) * 2, -Math.sin(tilt) * 2);
+  near(depth, 2);
+  near(y, 0);
 }
 
 assert.equal(ink('#ffcc42'), 0xffcc42);
@@ -432,6 +470,185 @@ const run = (s: Steering, from: number, to: number, speed = 100) => {
     tick(0);
     assert.equal(s.facing, 2);
   }
+}
+
+// Turn as you walk (smart), the owner's ask (15 December 2026): as auto, but walled in on both sides (a corridor, a
+// dead end), a side swipe turns round; a very quick small swipe on the pad still turns a quarter.
+{
+  /** player 0 put at (x, y), looking `facing`, with the tiles known to the steering as main.ts gives them */
+  const setup = (facing: Dir, x = 1, y = 1, style: 'smart' | 'auto' = 'smart') => {
+    const w = arena(), me = w.players[0], s = new Steering();
+    Object.assign(me, { x, y });
+    s.setStyle(style);
+    s.reset(facing);
+    s.free = (cx, cy) => tileAt(w, cx, cy) === FLOOR && !w.bombs.some((b) => b.cx === cx && b.cy === cy);
+    let t = 0;
+    const tick = (dir: Dir, swipe: PadSwipe | null = null) => {
+      t += 1 / 60;
+      s.swipe = swipe;
+      const out = s.read(press(dir), me, t);
+      step(w, [out]);
+      s.angle(t);
+      return out;
+    };
+    /** where the view ends up, in degrees, once it has finished gliding */
+    const view = () => {
+      let a = 0;
+      for (let i = 0; i < 90; i++) a = s.angle((t += 1 / 60));
+      return (a * 180) / Math.PI;
+    };
+    return { w, me, s, tick, view };
+  };
+  const thumb = (far: number, down = true): PadSwipe => ({ dir: 4, far, down });
+  // (1, 2) is between the outer wall and a pillar, open to the north and south: a corridor
+  // standing in it looking south, a swipe right (keys, or a normal swipe on the pad) turns round, by way of the right
+  {
+    const { me, s, tick, view } = setup(2, 1, 2);
+    assert.equal(tick(4).dir, 0);
+    assert.equal(s.facing, 1, 'between two blocks, a swipe right turns round');
+    assert.ok(Math.abs(view() - 360) < 1, 'swinging round clockwise, the way of the swipe');
+    // held on past a moment, it walks the way it now faces: back out of the corridor
+    let walked = 0;
+    for (let i = 0; i < 30; i++) walked ||= tick(4).dir;
+    assert.equal(walked, 1);
+    assert.ok(me.y < 2);
+  }
+  {
+    const { s, tick, view } = setup(2, 1, 2);
+    tick(3);
+    assert.equal(s.facing, 1, 'and so does a swipe left');
+    assert.ok(Math.abs(view()) < 1, 'swinging round anticlockwise');
+  }
+  {
+    const { s, tick } = setup(2, 1, 2);
+    tick(4, thumb(45));
+    assert.equal(s.facing, 1, 'a normal swipe on the pad: round at once');
+  }
+  // a dead end: blocked ahead too
+  {
+    const { w, s, tick } = setup(2, 1, 2);
+    w.tiles[3 * w.w + 1] = SOFT;
+    tick(4);
+    assert.equal(s.facing, 1, 'a dead end: round');
+  }
+  // a very quick small swipe keeps the quarter turn (to face a wall on purpose); the turn waits for it to end
+  {
+    const { me, s, tick, view } = setup(2, 1, 2);
+    assert.equal(tick(4, thumb(18)).dir, 0);
+    assert.equal(s.facing, 2, 'a short swipe still down: not yet');
+    assert.equal(tick(0, thumb(22, false)).dir, 0);
+    assert.equal(s.facing, 3, 'let go quickly and short: a quarter turn, to the wall on the right');
+    assert.ok(Math.abs(view() - 270) < 1);
+    assert.deepEqual([me.x, me.y], [1, 2]);
+  }
+  {
+    const { s, tick } = setup(2, 1, 2);
+    tick(4, thumb(20, false)); // (a flick that came and went between two ticks)
+    assert.equal(s.facing, 3);
+  }
+  // a short swipe the pad then reads another way while the thumb is still down (it read right, more of it said
+  // ahead): it never was a side, so no turn, and up walks ahead
+  {
+    const { s, tick } = setup(2, 1, 2);
+    tick(4, thumb(16));
+    assert.equal(tick(1, { dir: 1, far: 20, down: true }).dir, 2);
+    assert.equal(s.facing, 2);
+  }
+  // short but held on, or going on further: round
+  {
+    const { s, tick } = setup(2, 1, 2);
+    for (let i = 0; i < 6; i++) tick(4, thumb(20));
+    assert.equal(s.facing, 2);
+    for (let i = 0; i < 4; i++) tick(4, thumb(20));
+    assert.equal(s.facing, 1, 'held a moment: round');
+  }
+  {
+    const { s, tick } = setup(2, 1, 2);
+    tick(4, thumb(16));
+    tick(4, thumb(34));
+    assert.equal(s.facing, 1, 'went on past a short swipe: round');
+  }
+  // open to a side, or nothing open behind: a quarter turn, as auto
+  {
+    const junction = setup(2, 3, 3);
+    junction.tick(4);
+    assert.equal(junction.s.facing, 3, 'an open junction: a quarter turn');
+    const corner = setup(2, 1, 1);
+    corner.tick(4);
+    assert.equal(corner.s.facing, 3, 'a wall on the right but open on the left: a quarter turn to the wall');
+    const closed = setup(1, 1, 2);
+    closed.w.tiles[3 * closed.w.w + 1] = SOFT;
+    closed.tick(4);
+    assert.equal(closed.s.facing, 4, 'walled in behind as well: a quarter turn');
+    const unknown = setup(2, 1, 2);
+    unknown.s.free = null;
+    unknown.tick(4);
+    assert.equal(unknown.s.facing, 3, 'the tiles not known: as auto');
+    const auto = setup(2, 1, 2, 'auto');
+    auto.tick(4);
+    assert.equal(auto.s.facing, 3, 'auto itself is as it was: a quarter turn');
+  }
+  // running east along the top row, past the opening at (1, 1) and between the outer wall and a pillar at (2, 1): a
+  // swipe right still takes the next opening on the right, as auto does, and the view turns with it
+  {
+    const { me, s, tick } = setup(4);
+    for (let i = 0; i < 14; i++) tick(1);
+    assert.equal(Math.round(me.x), 2);
+    assert.equal(me.heading, 4);
+    for (let i = 0; i < 240 && (me.heading as Dir) !== 2; i++) tick(4);
+    assert.equal(me.heading, 2, 'took the opening on the right');
+    assert.equal(Math.round(me.x), 3);
+    tick(4);
+    assert.equal(s.facing, 2, 'the view turned with it');
+  }
+  // the same run, a swipe left toward the outer wall: no opening on that side anywhere ahead, so it turns round at
+  // once (auto runs on to the next tile and faces the wall)
+  {
+    const { me, s, tick } = setup(4);
+    for (let i = 0; i < 14; i++) tick(1);
+    tick(3);
+    assert.equal(s.facing, 3, 'round, to face back along the row');
+    const x = me.x;
+    for (let i = 0; i < 40; i++) tick(3);
+    assert.ok(me.x < x, 'held on, it runs back the way it came');
+  }
+  // a double tap on the pad, or down twice, still turns round, here as anywhere
+  {
+    const { s, tick } = setup(2, 3, 3);
+    s.turnRound = true;
+    tick(0);
+    assert.equal(s.facing, 1);
+    tick(2);
+    tick(0);
+    tick(2);
+    assert.equal(s.facing, 2);
+  }
+}
+
+// The pad tells first person how far a swipe went and whether the thumb is still on it (input.ts `padSwipe`), with a
+// stand-in for the pad's element.
+{
+  const input = new Input();
+  const on: Record<string, (e: unknown) => void> = {};
+  const zone = { addEventListener: (type: string, f: (e: unknown) => void) => (on[type] = f), classList: { add() {}, remove() {} }, setPointerCapture() {} };
+  input.attachDpad(zone as unknown as HTMLElement, { dataset: {} } as unknown as HTMLElement);
+  const ev = (x: number, y: number) => ({ pointerId: 1, clientX: x, clientY: y, preventDefault() {} });
+  assert.equal(input.padSwipe(), null);
+  on.pointerdown(ev(100, 100));
+  assert.equal(input.padSwipe(), null, 'a thumb down, not yet swiping');
+  on.pointermove(ev(110, 101));
+  on.pointermove(ev(120, 102));
+  const short = input.padSwipe();
+  assert.ok(short && short.dir === 4 && short.down && short.far > 14 && short.far < 30, `a short swipe right: ${JSON.stringify(short)}`);
+  on.pointermove(ev(150, 104));
+  on.pointermove(ev(140, 104)); // (comes back a little: the furthest counts)
+  const long = input.padSwipe()!;
+  assert.ok(long.far > 45 && long.down, `on further: ${JSON.stringify(long)}`);
+  on.pointerup(ev(140, 104));
+  const gone = input.padSwipe()!;
+  assert.ok(!gone.down && gone.dir === 4 && gone.far === long.far, 'let go: told once more, as let go');
+  on.pointerdown(ev(100, 100));
+  assert.equal(input.padSwipe(), null, 'a new touch starts afresh');
 }
 
 // Drag to look: a drag turns the camera at once; past half way to the next lane, forward is that lane.

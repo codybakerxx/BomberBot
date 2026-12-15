@@ -13,7 +13,7 @@
 import { createWorld, step, ticksLeft, wireSpot, inRound, stageStarts, World, PlayerInput, type Player, Dir, TICK_HZ, DEATH_TICKS, type GameEvent, tileAt, FLOOR, DX, DY } from './sim';
 import { Bot, BotLevel, BOT_LEVELS, LEVELS, createBot, botInput, createDecoyBrains, decoyInputs } from './bot';
 import { COLORS, NOBODY, botName, colorById, drawAngels, drawBarrel, drawFloor, drawSignalIcon, drawGround, drawHead, drawItemTile, drawStatic, drawDynamic, drawGhosts, drawWireIcon, drawZombieIcon, groundKey, setMap, setOrangeFire, warmSprites } from './render';
-import { FirstPerson } from './firstperson';
+import { FirstPerson, movesAsTopDown } from './firstperson';
 import { drawBeltIcon } from './factory';
 import { Input, PadReader, pilotAim, typing } from './input';
 import { drawTitle, closeTitle, drawIcon } from './title';
@@ -821,13 +821,13 @@ function localInput(p: Player): PlayerInput {
   if (!fp) return raw;
   fp.steering.setStyle(prefs.fpStyle);
   fp.steering.joy = input.joystick();
-  if (input.takeDoubleTap() && prefs.fpStyle === 'auto') fp.steering.turnRound = true;
+  fp.steering.swipe = input.padSwipe();
+  if (input.takeDoubleTap() && movesAsTopDown(prefs.fpStyle)) fp.steering.turnRound = true;
   fp.steering.pull = prefs.lanePull;
   const w = shownWorld(), cx = Math.round(p.x), cy = Math.round(p.y);
-  fp.steering.opens = (d: number): boolean => {
-    const x = cx + DX[d], y = cy + DY[d];
-    return tileAt(w, x, y) === FLOOR && !w.bombs.some(b => b.cx === x && b.cy === y);
-  };
+  const free = (x: number, y: number): boolean => tileAt(w, x, y) === FLOOR && !w.bombs.some(b => b.cx === x && b.cy === y);
+  fp.steering.free = free;
+  fp.steering.opens = (d: number): boolean => free(cx + DX[d], cy + DY[d]);
   return fp.steering.read(raw, p, last / 1000);
 }
 
@@ -2151,6 +2151,7 @@ const chat = createChat($('chatBtn'), $('chatPanel'), (text) => {
 const STYLE_HELP: Record<(typeof FP_STYLE_IDS)[number], string> = {
   follow: 'Left and right turn on the spot, smoothly, for as long as you hold them. Up walks the way you look, down backs up. A diagonal walks and turns. Drag the arena to look round.',
   auto: 'Swipe as in top down and the view turns for you. Up runs ahead. Swipe left or right while running and you take the next opening that way, the view turning with you; standing, it turns you on the spot. Down backs up. Double tap the pad to turn round.',
+  smart: 'As Turn as you walk (auto), but it guesses when you mean to turn round: with blocks on both sides of you (a corridor or a dead end), a swipe left or right turns you all the way round instead of into a wall. A very quick, small swipe still turns you just a quarter. Running, a swipe still takes the next opening that way if there is one.',
   snap: 'Push left or right and the view swings a quarter turn that way, down turns you round. A quick flick only turns; keep holding and you walk the new way. Up walks the way you look.',
   corner: 'Hold up to run down the lane. Lean your thumb up and to a side and you take the next opening on that side, and the view turns with you. Left or right alone turns a quarter turn on the spot, down turns round.',
   look: 'Drag the arena to look round. Up walks where you look, down backs up, left and right step sideways.',
@@ -2219,6 +2220,8 @@ function viewOptions(inMatch: boolean): Opt {
     pull,
     back,
     tune('Eye height', 'eyeHeight', '%', '100% is level with the tops of the blocks. Higher sees over them.'),
+    // (the owner's ask, 15 December 2026: look at the ground more, to see where bombs go)
+    tune('Look down', 'lookDown', '°', '0° looks ahead as usual. Tilt the view down to see the floor round your robot and where your bombs go.'),
     tune('Field of view', 'fov', '°', 'How wide you see.'),
     // (in the quick menu too: the owner's ask, 14 December 2026)
     tune('Turn speed', 'turnSpeed', '%', 'How quickly the camera turns, and how far a drag looks.'),
@@ -3185,10 +3188,10 @@ const controlOpts: Opt[] = [
     },
   }),  // First person here too, where the owner looked for its eye height (13 December 2026); also on Match and in the quick menu
   group('First person', '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c1-4 4-6.5 7-6.5s6 2.5 7 6.5"/><path d="M2 12h3M19 12h3"/>', [viewOptions(false)], {
-    isDefault: () => (['fpStyle', 'lanePull', 'chaseBack', 'eyeHeight', 'fov', 'turnSpeed', 'miniMap', 'rivalArrows'] as const).every((k) => prefs[k] === defaultPrefs()[k]),
+    isDefault: () => (['fpStyle', 'lanePull', 'chaseBack', 'eyeHeight', 'lookDown', 'fov', 'turnSpeed', 'miniMap', 'rivalArrows'] as const).every((k) => prefs[k] === defaultPrefs()[k]),
     reset: () => {
       const d = defaultPrefs();
-      Object.assign(prefs, { fpStyle: d.fpStyle, lanePull: d.lanePull, chaseBack: d.chaseBack, eyeHeight: d.eyeHeight, fov: d.fov, turnSpeed: d.turnSpeed, miniMap: d.miniMap, rivalArrows: d.rivalArrows });
+      Object.assign(prefs, { fpStyle: d.fpStyle, lanePull: d.lanePull, chaseBack: d.chaseBack, eyeHeight: d.eyeHeight, lookDown: d.lookDown, fov: d.fov, turnSpeed: d.turnSpeed, miniMap: d.miniMap, rivalArrows: d.rivalArrows });
       first?.steering.setStyle(prefs.fpStyle);
       prefsChanged();
     },

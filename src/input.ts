@@ -32,6 +32,15 @@ export const TAP_TIME = 250;
 export const TAP_SLOP = 14;
 /** and the second comes down within this long (ms) of the first one's end */
 export const DOUBLE_TAP = 350;
+/** a swipe on the pad let go is still told about (`padSwipe`) for this long (ms): a flick between two ticks is read once */
+const SWIPE_KEEP = 250;
+
+/**
+ * The pad's latest swipe (first person, Turn as you walk (smart)): the direction the pad read, the furthest the thumb
+ * has gone along it in CSS px (from where that swipe began: where the thumb came down, or the bend where it changed
+ * course), and whether the thumb is still on it.
+ */
+export type PadSwipe = { dir: Dir; far: number; down: boolean };
 
 /** A key or button pressed while Settings waits for one. */
 export type Caught = { kind: 'key'; code: string } | { kind: 'pad'; button: number };
@@ -195,6 +204,11 @@ export class Input {
   private lastTapAt = -Infinity;
   private lastTapDown = -Infinity;
   private doubleTapAt = -Infinity;
+  /** first person (Turn as you walk, smart): the pad's latest swipe (`padSwipe`), and when it was let go */
+  private swipeDir: Dir = 0;
+  private swipeFar = 0;
+  private swiping = false;
+  private swipeEnd = -Infinity;
   private touchA = false;
   private touchB = false;
   // A flick or tap can begin and end between two game ticks. These remember it
@@ -371,6 +385,34 @@ export class Input {
     return had;
   }
 
+  /**
+   * The pad's latest swipe (first person, Turn as you walk (smart): a quick small one keeps a plain quarter turn), or
+   * null: none since the thumb came down, or let go more than SWIPE_KEEP ago. Only the camera's side of first person
+   * reads it: what is sent is still a map direction.
+   */
+  padSwipe(): PadSwipe | null {
+    if (!this.swipeDir || (!this.swiping && performance.now() - this.swipeEnd > SWIPE_KEEP)) return null;
+    return { dir: this.swipeDir, far: this.swipeFar, down: this.swiping };
+  }
+
+  /** Keep `padSwipe` up to date: after the pad's thumb comes down, moves or lets go. */
+  private followSwipe(): void {
+    const d = this.pad.dir;
+    if (!d) {
+      if (this.swiping) this.swipeEnd = performance.now();
+      this.swiping = false;
+      return;
+    }
+    const at = this.pad.pointing();
+    const far = at ? Math.hypot(at[0], at[1]) : 0;
+    if (!this.swiping || d !== this.swipeDir) {
+      // a new swipe, or the pad read this one another way
+      this.swipeDir = d;
+      this.swipeFar = far;
+      this.swiping = true;
+    } else this.swipeFar = Math.max(this.swipeFar, far);
+  }
+
   /** The thumb let go of the pad: was it a tap, and the second of two? */
   private thumbUp(): void {
     if (!this.thumbFrom) return;
@@ -391,6 +433,8 @@ export class Input {
       this.thumbFrom = [x, y];
       this.thumbDownAt = performance.now();
       this.thumbFar = 0;
+      this.swipeDir = 0; // (a new touch: the last one's swipe is over)
+      this.swiping = false;
     }
     const from = this.thumbFrom;
     if (!from) return;
@@ -478,6 +522,8 @@ export class Input {
       this.keyA = this.keyB = false;
       this.pad.release();
       this.thumbFrom = null;
+      this.swipeDir = 0;
+      this.swiping = false;
       this.touchA = this.touchB = false;
       this.reset();
     });
@@ -488,6 +534,7 @@ export class Input {
     const pad = this.pad;
     let pointer = -1;
     const sync = (before: Dir): void => {
+      this.followSwipe();
       if (pad.dir && pad.dir !== before) this.latchDir = pad.dir;
       glyph.dataset.dir = String(pad.dir);
     };

@@ -21,6 +21,7 @@ npx tsx experiments/cpu-matches.ts duel 60
 npx tsx experiments/pilot.ts
 npx tsx experiments/item-rarity.ts
 npx tsx experiments/zombie-matches.ts normal
+npx tsx experiments/smart-turn.ts
 ```
 
 The "current" columns use the live code in `src/`, so they change whenever the controls change. The "previous" columns use a frozen copy of the older logic kept in `previous-build.ts`.
@@ -216,6 +217,18 @@ npx tsx experiments/zombie-matches.ts hard
 ```
 
 The results (12 rounds a map) are in `docs/CPU-PLAYERS.md` › In the Zombies mode: Normal CPU players lasted about 25 s of the 50 on most maps, 15 s on Blackout, and most rounds ended with everyone turned. It measures the CPU players, not how hard the horde is for a person.
+
+## `smart-turn.ts`: which swipes turn round in Turn as you walk (smart)?
+
+First person's Turn as you walk (smart) (15 December 2026, the owner's ask): standing between two blocks, a swipe to the side turns round, but a very quick small swipe keeps the plain quarter turn. A made-up thumb swipes right by a length over a time, then lets go or stays down, through the real pad, input wiring and steering, with the robot standing in a corridor. Small is under 30 px along the swipe (`SMALL_SWIPE`), quick is let go within 0.1 s of the pad reading it (`QUICK_SWIPE`). Recorded 15 December 2026 (time from the thumb coming down):
+
+| Swipe right | Let go at the end | Held down |
+|---|---|---|
+| 16 to 29 px, over 40 to 140 ms | quarter turn, 54 to 154 ms | round, 137 to 221 ms (waits 0.1 s after the pad reads it) |
+| 32 px | round, 54 to 121 ms | round, the same |
+| 40 to 60 px | round, 37 to 104 ms (as soon as it passes 30 px) | round, the same |
+
+So a normal swipe turns round as soon as it passes 30 px, and only a short swipe held down waits (about a tenth of a second). It models a thumb; how short and quick the owner's own "very quick small swipe" is can only be found on his phone.
 
 ## `previous-build.ts`
 
