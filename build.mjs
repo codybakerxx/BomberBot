@@ -1,6 +1,6 @@
 // Builds the whole game into one self-contained file: dist/index.html
 //
-// 1. esbuild bundles src/main.ts (and everything it imports) into one minified script.
+// 1. esbuild bundles the sound worker as text inside the main game script.
 // 2. That script is pasted into src/page.html where the marker /*__BUNDLE__*/ sits.
 //
 // The result needs no server and no other files. Run it with: npm run build
@@ -12,13 +12,18 @@ import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
-const out = await build({
-  entryPoints: ['src/main.ts'],
+const bundle = {
   bundle: true,
   minify: true,
   format: 'iife',
   target: 'es2020',
   write: false,
+};
+const worker = await build({ ...bundle, entryPoints: ['src/audioWorker.ts'] });
+const out = await build({
+  ...bundle,
+  entryPoints: ['src/main.ts'],
+  define: { __AUDIO_WORKER__: JSON.stringify(worker.outputFiles[0].text) },
 });
 
 // a literal "</script" inside the code would end the script tag early

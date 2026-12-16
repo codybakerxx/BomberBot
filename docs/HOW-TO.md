@@ -127,7 +127,7 @@ The black parts of the robot are the same for every colour and are set once, as 
 
 ### Change a sound
 
-Each sound is one line in `sfx` at the bottom of `src/audio.ts`: a starting pitch, an ending pitch, a length in seconds, a wave shape and a volume.
+Open `src/score.ts` and find the effect by name. Each `cue` sets the length, loudness, amount of room sound and pitch variation, followed by the notes and textures. `src/synth.ts` makes those sounds. The bomb blast has its own recipe in `src/boom.ts`. Keep the original bomb placement in `src/audio.ts` unchanged. Run `npm run check` and use ▶ in Settings › Sound to listen.
 
 ### Change words on the screen
 

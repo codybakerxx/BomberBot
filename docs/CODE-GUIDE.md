@@ -209,11 +209,17 @@ Run `npm run check` for the model bounds, controls, visibility, smoothing and th
 
 Set `CHAINS=1` for six chain reactions each at 1× and 3× density. The test sets up nine bombs in open lanes, shortens the centre fuse and lets the normal rules trigger the rest. It prints the frame rate while flames are visible and checks that the renderer uses at most three arena draws, one instanced robot draw and one instanced bomb draw per frame. The measured rate depends on the browser and its graphics hardware. Check Settings › Graphics › Smoothness after a busy round on a phone too.
 
-### `src/audio.ts`: sound
+### `src/audio.ts` and `src/audioWorker.ts`
 
-Each effect is a few layers made in code and played together: tones that slide in pitch (`voice`, with an optional falling lowpass filter, a pitch wobble and overdrive) and bursts of noise through a sweeping filter (`hiss`), timed on the audio clock. Everything goes through one master volume and a compressor, so a chain of blasts stays clean. Frequent sounds vary their pitch a little each time (`vary`). `sfx.place()`, `sfx.explode()` and so on. Sound only starts after the first tap or key press, because browsers require that. `setSound(on, volume, muted)` puts Settings › Sound into effect: every sound is scaled by the volume, and a sound switched off is not played. `preview(id)` plays one whatever its switch says, for the ▶ buttons.
+The first tap or key press opens Web Audio. `setSound(on, volume, muted)` applies the saved settings. Events call `sfx.place()`, `sfx.explode()` and so on. The ▶ buttons use `preview(id)`, which ignores the individual switch and respects the master switch and volume. The placement sound still plays live using the original two tones and filtered fuse noise.
 
-The bomb's blast (`explode`) is the one sound that is not layers: it is "Deep bomb noise 3" (the owner's pick, 30 November 2026), the owner's ElevenLabs file rebuilt in code in `src/boom.ts`. `renderBoom(DEEP_BOMB)` works out its 1.2 s of samples from 21 bands of filtered noise, each with its own loudness and fade measured from the original, held to one smooth loudness curve with a soft start and a taper to silence. It is worked out once, just after sound is switched on, and played from that buffer with ±3% pitch so a chain of blasts is not doubled. Change the sound by changing the numbers in `DEEP_BOMB`.
+The worker builds the other 29 effects once and sends the channels back to be cached as `AudioBuffer`s. It closes when finished. If workers are unavailable, short jobs on the main thread prepare the same sounds. If a sound is needed early, `buffer` makes it on demand. Each play uses a single source. Repeated copies of the same effect within 115 ms play more quietly to leave room for other sounds in a chain. All sounds go through the same volume control and compressor.
+
+### `src/score.ts`, `src/synth.ts` and `src/boom.ts`
+
+`effects` in `score.ts` sets the notes, rhythms, room sound, level and pitch variation. The pickup's three notes return in the victory tune. `Instrument` in `synth.ts` makes the tones, resonances and filtered air at 24 kHz. It balances the loudest short section of each effect and adds soft stereo reflections, keeping the main sound in the centre for mono speakers. A private noise seed makes rendering repeatable and independent of the match.
+
+`renderBoom()` in `boom.ts` makes one deep 1.2 s blast. Its resonance falls as it fades, with no echo. The TNT barrel and trip wire use separate recipes in `score.ts`.
 
 ### `src/main.ts`: the app shell
 
@@ -264,7 +270,7 @@ Every canvas is made for the screen's size and pixel density at the moment `layo
 
 ### `build.mjs`: the build
 
-Bundles `src/main.ts` with esbuild, pastes it into `src/page.html`, and writes `dist/index.html`. That single file is the whole game.
+Uses esbuild to bundle `src/audioWorker.ts` as text inside `src/main.ts`, pastes the finished script into `src/page.html` and writes `dist/index.html`. That single file is the whole game.
 
 ## The world, briefly
 
@@ -300,6 +306,7 @@ Bundles `src/main.ts` with esbuild, pastes it into `src/page.html`, and writes `
 
 | File | Covers |
 |---|---|
+| `tests/audio.test.ts` | All 30 sound IDs, repeatable synthesis, distinct attacks, levels, mono compatibility, memory use and the blast fade |
 | `tests/rules.test.ts` | The arena, walking and stopping, which way the robot looks, bombs and blasts, power-ups, chain reactions, kicking, lifting and throwing, winning, turning at openings, repeatability from a seed, and 45,000 ticks of random play that must never leave a robot inside a block or jittering |
 | `tests/swipe.test.ts` | The pad: when a stroke starts, wiggles, drift and bounce-back ignored, turns and reverses mid-swipe, leaning swipes read correctly from every starting direction, the stroke reports, a separate aim per direction, the three steps of Movement sensitivity |
 | `tests/room.test.ts` | Online rooms: codes, joining and refusing, robots kept different, only the host setting up and starting, a match played through with every page's world checked against the server's, a quick tap of A not lost, a dropped page coming back mid-round, only the host moving on or restarting, a host handing on |

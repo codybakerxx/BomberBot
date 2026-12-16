@@ -25,6 +25,7 @@ import './push.test';
 import './friends.test';
 import './firstperson.test';
 import './art.test';
+import './audio.test';
 import './page.test';
 
 console.log('all checks passed');

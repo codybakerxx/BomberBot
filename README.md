@@ -34,7 +34,7 @@ Working today:
 - Keyboard and Xbox controller support, for playing and for every menu, with keys and buttons you can change and hints that follow what you last used
 - Couch play: every extra controller can join as another player on the same screen
 - Lives per round; and out of lives, play on as an angel throwing bombs in from the wall, or as a zombie in the arena
-- Sound effects
+- 30 original sound effects made entirely in code, with previews, individual switches and a volume slider in Settings › Sound
 
 - Online play with friends by room code, at https://bomberbot.bomberbot.workers.dev ([docs/ONLINE.md](docs/ONLINE.md))
 
@@ -110,8 +110,11 @@ src/
   modelBatch.ts   shared WebGL drawing for robot3d.ts and bomb3d.ts
   bomb.ts       shared fuse timing and rope curves for bombArt.ts and bomb3d.ts
   items.ts      all 14 item icons
-  audio.ts      sound effects
-  boom.ts       the bomb's blast, "Deep bomb noise 3" rebuilt in code
+  audio.ts      Web Audio playback, mixing and the original bomb placement
+  audioWorker.ts  prepares the effects in the background
+  score.ts      notes, rhythms and textures for 29 effects
+  synth.ts      instruments and stereo reflections
+  boom.ts       the deep, smoothly fading bomb blast
   title.ts      the title screen's picture: your robot waving, two rivals, a lit bomb
   setup.ts      what the lobby and Settings choose, and saving it
   lobby.ts      the lobby
