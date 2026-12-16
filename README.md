@@ -15,6 +15,8 @@ It is a personal project for playing with friends.
 
 Open **Match › View** to switch between **Top down** (default), **First person** and **Behind**. In every view the glowing band shows who dropped a bomb. Watch the braided fuse burn down and the shell flash red just before the blast.
 
+Try **Astra move 1** under **Match › Controls** in First person or Behind. Hold forward through bends, lean to pick the next turn, then straighten when you see the gold arrow. Pull back to turn around and run.
+
 Working today:
 
 - Five maps with three arena sizes and a new layout every round
@@ -107,6 +109,7 @@ src/
   remap.ts      changing keys and buttons in Settings
   render.ts     the top-down arena and shared drawing functions
   firstperson.ts  First person and Behind cameras, input translation and WebGL drawing
+  astra.ts      optional one-thumb steering and branch selection
   modelBatch.ts   shared WebGL drawing for robot3d.ts and bomb3d.ts
   bomb.ts       shared fuse timing and rope curves for bombArt.ts and bomb3d.ts
   items.ts      all 14 item icons

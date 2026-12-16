@@ -78,7 +78,7 @@ On **Match**, under the map, or in **Settings › Controls › First person**, u
 | Setting | Range | Starts at |
 |---|---|---|
 | View | Top down, First person (test) or Behind (test): first person from behind and above your robot, which is drawn | Top down |
-| Controls | the seven styles below | Turn as you walk |
+| Controls | the eight styles below | Turn as you walk |
 | Lane pull | Off, Settle, Finish the turn, Gentle magnet, Firm magnet, Magnet + finish, Notch, Smart magnet, Catch (Turn as you walk only) | Off |
 | Camera back | 60% to 320% of a block behind (Behind only) | 160% |
 | Eye height | 85% to 200% of a block | 104% |
@@ -90,12 +90,13 @@ On **Match**, under the map, or in **Settings › Controls › First person**, u
 
 ### Control styles (the owner's ask, 13 December 2026)
 
-The first version only had tank turns and felt clunky, so there are seven to test. Every style keeps the usual pad, keys, D-pad and stick, and every one has an invisible look area over the arena picture: drag across it to look left and right.
+The first version only had tank turns and felt clunky, so there are eight to test. Every style keeps the usual pad, keys, D-pad and stick, and every one has an invisible look area over the arena picture: drag across it to look left and right.
 
 | Style | Walking | Turning |
 |---|---|---|
 | Turn as you walk (default) | Up walks the way you look (down the lane nearest it, since the robot stays on the grid), down backs up, still looking ahead. A diagonal (a slanted swipe, two keys, a stick) walks and turns at once. Your thumb is read like a joystick from where it first touched: rest it anywhere and nothing happens, push it up past about half way to walk. | Left and right turn on the spot, as fast as your thumb is far to the side (a little to the side turns slowly, all the way turns at full speed), so a thumb that drifts while you walk turns nothing. While you walk straight, the view eases back square to the lane. Left and right turn with no step, smoothly and steadily for as long as they are held (about half a second a quarter turn at Turn speed 100%), easing in, and coast to a stop wherever they are let go. (The owner's design, 13 December 2026, after trying: a press that walked that way and snapped the camera round; slowing at every 45°, which felt choppy; and a turn that walked as it turned.) |
 | Turn as you walk, Lane pull | As Turn as you walk. | Settings › Lane pull (under Controls, for Turn as you walk) adds a subtle pull toward the four directions, to compare (the owner's ask, 14 December 2026). **Off**: as before. **Settle**: let go within 30° of a direction and the view glides the rest of the way. **Finish the turn**: let go and it carries on into the next direction you were turning toward, or back if you had turned less than 15°. **Gentle magnet** and **Firm magnet**: the turn slows a little (30%, 55%) as it passes each direction, then settles as Settle. **Magnet + finish**: a gentle magnet, and let go, it finishes the turn. **Notch**: the turn stops for a moment (0.12 s) at each direction, like a click. **Smart magnet**: Magnet + finish, but only toward a way the robot can walk from its square right now, so it catches openings and passes walls (with Catch's pull). **Catch**: Magnet + finish, but the pull only catches the direction you are turning toward (a narrow bell on the side you leave by), so a turn starts freely. Let go and the view now glides in quicker (about 0.4 s rather than 0.6 s). Only the four directions pull, never the 45° marks. |
+| Astra move 1 | Hold up to run. Follow bends automatically, go straight through crossings and wait at a T. Pull down once to turn around and run back. Lift to stop. | Lean left or right to choose a branch. Once the gold arrow appears, you can straighten your thumb. Hold up and tap a side on keys or the D-pad. A side with an open path moves immediately, even from a standstill. |
 | Turn as you walk (auto) | Swipe as in top down, read from the camera: up runs ahead, down backs up still looking ahead. | Swipe left or right while running and the robot takes the next opening on that side, as top down does (stepping back half a tile to one just passed), and the view turns into the new lane with it; held on, it runs on down that lane. Standing, or with no opening before it stops, a side turns you on the spot, so between two blocks you can face either; held on past a moment (0.22 s), it walks that way. Double tap anywhere on the pad to turn round (each tap under 0.25 s and under 14 px, the second within 0.35 s); on keys, press down twice. (The owner's ask, 15 December 2026.) |
 | Turn as you walk (smart) | As Turn as you walk (auto). | As Turn as you walk (auto), with smart direction (the owner's ask, 15 December 2026): where auto would turn you a quarter turn on the spot, if both sides of your square are blocked (a block, a brick, a bomb or the outer wall) and the way back is open, as in a corridor or a dead end, a swipe left or right turns you round instead, swinging the way you swiped; held on past a moment (0.22 s), you walk back out. Running, a side swipe still takes the next opening on that side if the robot has one to take (beside the tile it is crossing, or ahead before its lane is blocked); with none, it turns you round at once. A run that stops with no opening turns you round if it stopped between two blocks. A very quick, small swipe keeps the quarter turn, so you can still face a wall on purpose: under 30 px along the swipe (about 5 mm) and let go within 0.1 s of the pad reading it. A swipe past 30 px turns round at once; a short one still held turns round after 0.1 s. (A thumb already resting on the pad while you hold a way needs 30 px before the pad reads a new swipe at all, so there a side always turns round; lift first for a quick small swipe.) Keys and a controller: a side always turns round there; Q and E, or LB and RB, still turn a quarter turn. A double tap on the pad, or down twice, turns round anywhere. With a wall on one side only, at a junction, or with nothing open behind either, a side turns a quarter turn as in auto. (Claude's numbers, `experiments/smart-turn.ts`, to be tried on a phone.) |
 | Snap turns | Up walks the way you look. After a turn, keep holding and you walk the new way. | Push left or right and the view swings a quarter turn that way, down turns you round. A quick flick only turns. Your thumb is read like a joystick from where it first touched, and has to go clearly into a new way (8° past the border) before it counts, so a turn happens once per push. (The owner's ask, 14 December 2026.) |
@@ -112,6 +113,22 @@ The first version only had tank turns and felt clunky, so there are seven to tes
 - A bubble raises the camera for the ride. Flying the plane temporarily restores top down. An angel looks into the arena from the wall with the usual wall controls. While down you can watch a surviving robot. When you rise as a zombie or return with another life the camera comes back to you. The end of the round shows the usual overhead celebration.
 
 If WebGL is unavailable the game tells you and switches back to Top down. If the picture is lost for a moment (an iPhone sends the game to the background), the round carries on in top down and first person comes back when the picture does.
+
+### Astra move 1
+
+In First person or Behind, choose **Controls › Astra move 1**. The same option is in Quick settings. The game saves the choice on this device.
+
+Try holding forward, nudging to the right before a crossing and sliding back to forward. A gold arrow under the crosshair shows the turn in memory. A short lean lasts up to two tiles, or keep leaning to wait for the opening. Leaning the other way replaces the choice. To ask for a second right, straighten and lean again. Lift to cancel. A turn that has already happened carries on down the new lane while you hold.
+
+The camera follows the robot once it reaches the corner. Pull down to head back immediately, even during a camera turn. A held pull reverses once. For a turn on the spot use the arena, Q/E or the controller shoulders. Ice, belts, the scrambler and throws still use their usual rules. Astra never steers based on nearby rivals or predicts danger.
+
+| Thumb or camera setting | Value |
+|---|---|
+| Full vertical push | 34 CSS pixels from a floating centre. Left and right stay relative to the initial contact. |
+| Start and release | 40% and 24% of a push, about 14 and 8 pixels |
+| Lean and straighten | Sideways travel at least 72% of forward travel, then below 46% to rearm |
+| Reverse | Downward travel at least 1.55 times lateral travel, then below 0.46 times to leave the reverse sector |
+| Camera spring | 0.085 s at Turn speed 100%. The new corridor is about 95% in view in 0.2 s. |
 
 ## Flying the plane
 

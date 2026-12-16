@@ -230,6 +230,19 @@ First person's Turn as you walk (smart) (15 December 2026, the owner's ask): sta
 
 So a normal swipe turns round as soon as it passes 30 px, and only a short swipe held down waits (about a tenth of a second). It models a thumb; how short and quick the owner's own "very quick small swipe" is can only be found on his phone.
 
+## `astra.ts`
+
+`npx tsx experiments/astra.ts` replays four made-up paths from a left thumb through the pad, steering and walking code for Turn as you walk, Auto, Smart and Astra move 1. The corridor faces north. Time is in 60 Hz ticks from the first directional input. Recorded 15 December 2026.
+
+| Path | Astra move 1 | Observation |
+|---|---|---|
+| Push right 40 px into an open lane from rest | Moves on tick 0 | Auto and Smart start walking on tick 14. Turn as you walk rotates in place. |
+| Hold forward into a right bend two tiles away | Starts moving east on tick 48 | The other three stop at the wall. |
+| Hold up, lean 34 px right for six ticks, then straighten | Turns east on tick 48 | The short request survives the return to up. |
+| Pull back 54 px on tick 12 | Starts moving south on tick 12 | Auto and Smart also back up then. Astra turns the view to follow the escape. |
+
+These are reproducible input timings. Only playing on a phone can answer whether the style feels easier.
+
 ## `previous-build.ts`
 
 A frozen copy of the swipe pad and the turning rule as they were before the rework of 9 November 2026, kept only so these comparisons can be rerun. Its header lists how it differs from the current code.

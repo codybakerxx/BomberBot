@@ -201,6 +201,10 @@ The symbols in `src/items.ts` are paths on a 100-unit grid. `ink` is the main si
 
 `Steering` takes the output of `Input.state()` for the local player. A direction change records a quarter turn or a half turn. Movement uses the target grid direction immediately. Only the picture eases toward it. The same translated input goes into local play or the ordinary online input packet. A fresh throw can request one direction to set facing. The camera reads the predicted picture from `shownWorld()`. `Follow` smooths samples using elapsed time and snaps on a teleport or a new target.
 
+`src/astra.ts` implements Astra move 1 separately. `AstraThumb` tracks a short vertical throw and a fixed sideways origin, applying the saved thumb lean. It remembers a brief sideways nudge even between ticks. `AstraMove` converts that input, keyboard chords or stick axes into a direction and a camera turn. It reads the local player's predicted position and adjacent tiles. A held forward push follows a bend only when the way ahead ends and there is just one side lane. A deliberate lean chooses a side. The usual walking code aligns the robot before the camera changes lanes. A gold elbow in `visor` shows the queued input. The network still gets only the usual direction and buttons.
+
+Run `npx tsx experiments/astra.ts` to replay four thumb paths, or `ASTRA=1 python3 tools/firstperson-check.py` after building to play CPU matches with this style in all map and size combinations.
+
 `FirstPerson.frame` draws the arena and effects in at most three WebGL draws. One static mesh holds the sky, floor and exposed block faces. It changes when `groundKey` changes. The second mesh holds moving arena objects. The third holds transparent effects. Two additional batches use `src/modelBatch.ts` for all visible robots and bombs, one draw per model on hardware with instancing. The fallback draws the same geometry per object. The texture sheet is painted in code using the same map and item functions as the overhead game. Blackout uses `lights`, `flashLight`, `redFlash` and `isLit` from the game. Neither camera nor renderer writes to the world.
 
 The first-person robot uses `src/robot3d.ts`. `robotMesh` builds an indexed mesh from cross sections once for each WebGL context. `RobotModels` shares it across players, decoys and the horde. A single instanced draw handles all robots that may be visible. Without `ANGLE_instanced_arrays` it draws the same mesh once per visible robot. The shader poses the arms, legs and crown, draws the curved glass and light strip, and samples the same Blackout lighting as the arena. `HEAD_TOP` sets both model height and the sight line for names. The overhead sprites stay in `robot.ts`.
@@ -306,6 +310,7 @@ Uses esbuild to bundle `src/audioWorker.ts` as text inside `src/main.ts`, pastes
 
 | File | Covers |
 |---|---|
+| `tests/astra.test.ts` | Astra thumb paths, turns, forks, reversals, cancellations, camera response and actions through network inputs |
 | `tests/audio.test.ts` | All 30 sound IDs, repeatable synthesis, distinct attacks, levels, mono compatibility, memory use and the blast fade |
 | `tests/rules.test.ts` | The arena, walking and stopping, which way the robot looks, bombs and blasts, power-ups, chain reactions, kicking, lifting and throwing, winning, turning at openings, repeatability from a seed, and 45,000 ticks of random play that must never leave a robot inside a block or jittering |
 | `tests/swipe.test.ts` | The pad: when a stroke starts, wiggles, drift and bounce-back ignored, turns and reverses mid-swipe, leaning swipes read correctly from every starting direction, the stroke reports, a separate aim per direction, the three steps of Movement sensitivity |

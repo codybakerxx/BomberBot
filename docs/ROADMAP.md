@@ -235,7 +235,9 @@ This is the brief the project started from.
 
 The owner wants to try hiding and peeking above the blocks in the existing battle. Every map and size uses the same game and the same online room. The switch is local to each screen. The starting height shows just the top of a helmet across a block. The local player can change that height and the field of view during a match. See [Controls](CONTROLS.md#first-person-test) for the ranges, turning, throwing and special cases.
 
-The first version turned like a tank and felt clunky to the owner (13 December 2026), so there are five control styles to try (View › Controls). Once he picks one, the others can go.
+The first version turned like a tank and felt clunky to the owner (13 December 2026), so there are eight control styles to try (View › Controls). Turn as you walk remains the default.
+
+**Astra move 1** (15 December 2026). The owner wanted a new way to steer as easily as in Top down. A forward hold follows unambiguous bends and waits at a T. Lean before an opening to choose it, straighten to keep running, or pull back for an immediate escape. A small gold arrow shows the choice. This is an optional local control style for First person and Behind. Compare the feel on a phone, especially after placing a bomb and taking two corners in a row.
 
 First-person robot (approved 13 December 2026). The first-person robots use rounded black glass with a curved light bar, a faceted chest, segmented limbs and a lit strip on the soles, based on the owner's two new views and the existing overhead character. Keep the helmet at its original peeking height. The lobby and overhead game still use the approved sprites.
 

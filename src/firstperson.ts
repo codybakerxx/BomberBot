@@ -15,6 +15,7 @@ import {
 } from './render';
 import type { MapId, Prefs } from './setup';
 import type { PadSwipe } from './input';
+import { AstraMove } from './astra';
 import { HEAD_TOP, RobotModels } from './robot3d';
 import { BombModels } from './bomb3d';
 import { fuseShare, WARNING_TICKS, wickEnd } from './bomb';
@@ -33,6 +34,8 @@ const TURN_EASE = 0.045;
 /** Turn as you walk: the camera glides round on a spring, easing in and out (the owner's ask, 13 December 2026:
  * it snapped into each direction). About this long to swing most of the way, at Turn speed 100%. */
 const GLIDE = 0.17;
+/** Astra starts running on the turn itself. Bring the next corridor into view within about 0.2 s. */
+const ASTRA_GLIDE = 0.085;
 /** Turn as you walk, left or right held: the camera turns smoothly and steadily for as long as it is held, in
  * radians a second at Turn speed 100% (the owner's asks, 13 December 2026: continuous, and no slowing at 45°
  * marks, which felt choppy). It picks up speed over about RAMP seconds and, let go, coasts to a stop over about
@@ -124,6 +127,7 @@ const AIM_OF_DIR: Record<number, number> = { 4: 0, 2: AIM_STEPS / 4, 3: AIM_STEP
  * the four map directions; these only decide which one your pad, keys or stick ask for.
  * - follow: left and right turn on the spot, smoothly, while held; up walks ahead, down backs up; a diagonal
  *   does both.
+ * - astra: hold to follow bends, lean to reserve an exit and pull back to reverse in one motion.
  * - auto: the pad moves as top down, turned to the view: walking, a side takes the next opening that way, as top
  *   down, and the view turns round the corner with you; standing (or with no opening ahead), a side turns a
  *   quarter turn on the spot. Up walks ahead, down backs up, a double tap on the pad turns round.
@@ -160,6 +164,7 @@ export function cameraTilt(z: number, lookDown = 0): number {
  * it never goes into the rules or online. A held direction counts once (a held swipe turns exactly once).
  */
 export class Steering {
+  readonly astra = new AstraMove();
   style: FpStyle = 'follow';
   /** where the camera is heading (radians, clockwise from north), not counting a glance */
   private target = 0;
@@ -226,6 +231,7 @@ export class Steering {
   private waiting = false;
 
   reset(direction: Dir): void {
+    this.astra.reset();
     this.base = CARDINAL.indexOf(direction || 2);
     this.target = this.shown = this.base * QUARTER;
     this.glance = 0;
@@ -242,6 +248,12 @@ export class Steering {
 
   setStyle(style: FpStyle): void {
     if (style === this.style) return;
+    this.astra.reset();
+    if (style === 'astra' || this.style === 'astra') {
+      this.spin = this.rate = 0;
+      this.soft = false;
+      this.wasTurning = 0;
+    }
     this.style = style;
     this.target += this.glance;
     this.glance = 0;
@@ -294,7 +306,7 @@ export class Steering {
 
   /** The styles whose camera glides on the spring (Snap turns and Corner steering turn by whole lanes, gliding). */
   private springy(): boolean {
-    return this.spinning() || this.style === 'snap' || this.style === 'corner' || movesAsTopDown(this.style);
+    return this.spinning() || this.style === 'astra' || this.style === 'snap' || this.style === 'corner' || movesAsTopDown(this.style);
   }
 
   /**
@@ -356,6 +368,7 @@ export class Steering {
     this.target += radians;
     if (Math.abs(this.target / QUARTER - this.base) > LANE_SWITCH) {
       this.base = Math.round(this.target / QUARTER);
+      this.astra.cancel();
       this.held = 0; // turn as you walk: the held direction is read afresh from the new lane
       this.waiting = false;
     }
@@ -363,6 +376,7 @@ export class Steering {
 
   /** Quarter turns to the right (a quick swipe, Q and E, a controller's shoulder buttons). */
   turn(quarters: number, time: number): void {
+    this.astra.cancel();
     this.waiting = false;
     if (this.spinning()) {
       // a quarter turn from wherever you look (this style never snaps to a lane)
@@ -448,7 +462,8 @@ export class Steering {
     const goal = this.target + this.glance;
     if (this.springy()) {
       // a critically damped spring: starts gently, swings and settles with no overshoot, whatever the frame rate
-      const w = 2 / ((this.soft ? RELEASE_GLIDE : GLIDE) * 100 / speed), x = w * dt;
+      const glide = this.style === 'astra' ? ASTRA_GLIDE : this.soft ? RELEASE_GLIDE : GLIDE;
+      const w = 2 / (glide * 100 / speed), x = w * dt;
       const fade = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
       const off = this.shown - goal, push = (this.spin + w * off) * dt;
       this.spin = (this.spin - w * push) * fade;
@@ -468,8 +483,9 @@ export class Steering {
     this.muted = dir;
   }
 
-  read(raw: PlayerInput, p: Player, time: number): PlayerInput {
+  read(raw: PlayerInput, p: Player, time: number, world?: World): PlayerInput {
     if (!p.alive || p.flying) {
+      this.astra.reset();
       this.held = this.walking = this.turning = this.going = 0;
       this.squaring = this.waiting = false;
         return raw; // the wall and the plane have their own controls
@@ -503,6 +519,17 @@ export class Steering {
         const x = this.target / QUARTER;
         if (Math.abs(x - this.base) > LANE_SWITCH) this.base = Math.round(x);
         walk = this.going > 0 ? this.facing : this.going < 0 ? lane(this.base + 2) : 0;
+        break;
+      }
+      case 'astra': {
+        // Preserve a press that began and ended between ticks. A live, centred stick still stops.
+        const stick = this.joystick(raw) ?? (dir ? [DX[dir], DY[dir]] : null);
+        const move = this.astra.read(stick, p, this.facing, world);
+        walk = move.dir;
+        if (move.turn) {
+          this.base += move.turn;
+          this.target = this.base * QUARTER;
+        }
         break;
       }
       case 'snap': {
@@ -1530,6 +1557,19 @@ export class FirstPerson {
       c.moveTo(x0, y0 + s * 3); c.lineTo(x0, y0 + s * 8);
     }
     c.stroke();
+    // The small elbow shows the queued input, never the contents of a hidden lane.
+    if (prefs.fpStyle === 'astra' && me.alive && this.steering.astra.pending) {
+      c.save();
+      c.translate(x0, y0 + 28);
+      c.scale(this.steering.astra.pending, 1);
+      c.lineCap = c.lineJoin = 'round';
+      c.beginPath();
+      c.moveTo(-6, 6); c.lineTo(-6, 1); c.quadraticCurveTo(-6, -3, -2, -3);
+      c.lineTo(7, -3); c.moveTo(3, -7); c.lineTo(7, -3); c.lineTo(3, 1);
+      c.strokeStyle = '#091123ce'; c.lineWidth = 5; c.stroke();
+      c.strokeStyle = '#ffda83'; c.lineWidth = 2.5; c.stroke();
+      c.restore();
+    }
     if (prefs.miniMap) {
       const scale = Math.max(3, Math.floor(Math.min(width * 0.22, height * 0.28) / w.w));
       const x1 = width - w.w * scale - 12;

@@ -820,7 +820,7 @@ function localInput(p: Player): PlayerInput {
   const fp = fpLive();
   if (!fp) return raw;
   fp.steering.setStyle(prefs.fpStyle);
-  fp.steering.joy = input.joystick();
+  fp.steering.joy = input.joystick(prefs.fpStyle === 'astra');
   fp.steering.swipe = input.padSwipe();
   if (input.takeDoubleTap() && movesAsTopDown(prefs.fpStyle)) fp.steering.turnRound = true;
   fp.steering.pull = prefs.lanePull;
@@ -828,7 +828,7 @@ function localInput(p: Player): PlayerInput {
   const free = (x: number, y: number): boolean => tileAt(w, x, y) === FLOOR && !w.bombs.some(b => b.cx === x && b.cy === y);
   fp.steering.free = free;
   fp.steering.opens = (d: number): boolean => free(cx + DX[d], cy + DY[d]);
-  return fp.steering.read(raw, p, last / 1000);
+  return fp.steering.read(raw, p, last / 1000, w);
 }
 
 /**
@@ -1738,8 +1738,19 @@ function checkSharp(now: number): void {
  * power-up), what the pad and buttons do then. Called every frame; it only touches the page when it changes.
  */
 let padText = '';
+let astraPad = false;
 function padCaption(): void {
   const me = world?.players[myIdx()];
+  // A lean and return can look like the opposite swipe to the ordinary pad. Light the
+  // direction Astra is actually reading, then give the glyph back on a change of style.
+  const steering = fpLive()?.steering;
+  const usingAstra = steering?.style === 'astra' && me?.alive && !me.flying;
+  if (usingAstra || astraPad) {
+    const glyph = $('dpad');
+    const dir = String(usingAstra ? steering.astra.pressed : input.pad.dir);
+    if (glyph.dataset.dir !== dir) glyph.dataset.dir = dir;
+    astraPad = usingAstra;
+  }
   // (flying, the A and B buttons say the rest: touchHints)
   const text = me && me.alive && me.flying > 0 ? 'Steer the plane' : `${settings.sens}% sensitivity`;
   if (text === padText) return;
@@ -1982,6 +1993,7 @@ function start(): void {
 }
 /** Carry on with the round that was waiting behind the menu. */
 function resume(): void {
+  first?.steering.astra.reset();
   initAudio();
   input.reset();
   acc = 0;
@@ -2150,6 +2162,7 @@ const chat = createChat($('chatBtn'), $('chatPanel'), (text) => {
 /** What each first-person control style does, for its info pop-up (the order of FP_STYLE_IDS). */
 const STYLE_HELP: Record<(typeof FP_STYLE_IDS)[number], string> = {
   follow: 'Left and right turn on the spot, smoothly, for as long as you hold them. Up walks the way you look, down backs up. A diagonal walks and turns. Drag the arena to look round.',
+  astra: 'Hold up to run through bends. Lean left or right early, then return to up to take that turn. A gold arrow marks your choice. Pull down once to turn round and run. Lift to stop.',
   auto: 'Swipe as in top down and the view turns for you. Up runs ahead. Swipe left or right while running and you take the next opening that way, the view turning with you; standing, it turns you on the spot. Down backs up. Double tap the pad to turn round.',
   smart: 'As Turn as you walk (auto), but it guesses when you mean to turn round: with blocks on both sides of you (a corridor or a dead end), a swipe left or right turns you all the way round instead of into a wall. A very quick, small swipe still turns you just a quarter. Running, a swipe still takes the next opening that way if there is one.',
   snap: 'Push left or right and the view swings a quarter turn that way, down turns you round. A quick flick only turns; keep holding and you walk the new way. Up walks the way you look.',

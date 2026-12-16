@@ -14,6 +14,7 @@
  */
 import { AIM_STEPS, TURN_STEPS, type Dir, type PlayerInput } from './sim';
 import { SwipePad } from './swipe';
+import { AstraThumb } from './astra';
 import { KeyMap, PadMap, PAD, defaultKeys, defaultPad, keyAction, normKey } from './bindings';
 
 /** How far the left stick must lean to count, and how far the way it is already going may fall before it lets go. */
@@ -198,6 +199,7 @@ export class Input {
   /** first person's joystick on the pad: where the thumb came down (dragged along behind it), and where it is */
   private thumbFrom: [number, number] | null = null;
   private thumbAt: [number, number] = [0, 0];
+  private readonly astraThumb = new AstraThumb();
   /** first person (Turn as you walk, auto): when the thumb came down, how far it has strayed, when the last tap ended */
   private thumbDownAt = 0;
   private thumbFar = 0;
@@ -366,7 +368,8 @@ export class Input {
    * way; else your controller's left stick or D-pad. Null while none of them is held. Only the camera's side of
    * first person reads it: what is sent is still a map direction.
    */
-  joystick(): [number, number] | null {
+  joystick(astra = false): [number, number] | null {
+    if (astra && this.thumbFrom) return this.astraThumb.take();
     if (this.thumbFrom) return [(this.thumbAt[0] - this.thumbFrom[0]) / STICK_REACH, (this.thumbAt[1] - this.thumbFrom[1]) / STICK_REACH];
     const x = (this.keyDirs.includes(4) ? 1 : 0) - (this.keyDirs.includes(3) ? 1 : 0);
     const y = (this.keyDirs.includes(2) ? 1 : 0) - (this.keyDirs.includes(1) ? 1 : 0);
@@ -431,6 +434,7 @@ export class Input {
   private thumb(x: number, y: number, down?: boolean): void {
     if (down) {
       this.thumbFrom = [x, y];
+      this.astraThumb.press(x, y);
       this.thumbDownAt = performance.now();
       this.thumbFar = 0;
       this.swipeDir = 0; // (a new touch: the last one's swipe is over)
@@ -439,6 +443,7 @@ export class Input {
     const from = this.thumbFrom;
     if (!from) return;
     this.thumbAt = [x, y];
+    this.astraThumb.move(x, y, this.pad.tilt);
     const dx = x - from[0], dy = y - from[1], d = Math.hypot(dx, dy);
     this.thumbFar = Math.max(this.thumbFar, d);
     if (d > STICK_REACH) this.thumbFrom = [x - (dx * STICK_REACH) / d, y - (dy * STICK_REACH) / d];
@@ -590,7 +595,10 @@ export class Input {
       const now = performance.now();
       // the browser may bundle several thumb positions into one event: use them all
       const parts = e.getCoalescedEvents?.() ?? [];
-      if (parts.length > 1) for (const part of parts) pad.move(part.clientX, part.clientY, now);
+      if (parts.length > 1) for (const part of parts) {
+        pad.move(part.clientX, part.clientY, now);
+        this.astraThumb.move(part.clientX, part.clientY, pad.tilt);
+      }
       else pad.move(e.clientX, e.clientY, now);
       this.thumb(e.clientX, e.clientY);
       sync(before);

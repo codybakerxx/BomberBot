@@ -1,6 +1,7 @@
 """Exercise the first-person view in Chromium. Build first, then run with Python and Playwright.
 CHROME can point at a local Chrome. URL=http://127.0.0.1:8787/ adds a two-page room on Wrangler.
 Set CHAINS=1 to also time repeated chain reactions at 1x and 3x pixel density.
+Set ASTRA=1 to play all map and size combinations with Astra move 1.
 """
 import os
 from pathlib import Path
@@ -52,6 +53,10 @@ def local(browser, arena, size, grown):
     page.tap("#pgMatch")
     assert page.evaluate("!__game.prefs.firstPerson && !__game.prefs.miniMap && __game.prefs.rivalArrows")
     switch(page, "#viewOpts")
+    if os.getenv("ASTRA"):
+        page.tap('#viewOpts [aria-label="Next controls"]')
+        assert page.evaluate("__game.prefs.fpStyle==='astra'")
+        assert page.locator('#viewOpts output[aria-label="Controls"]').inner_text() == "Astra move 1"
     page.tap('#viewOpts [aria-label="Mini-map"]')
     start(page)
     page.wait_for_function("!eyes.hidden && __game.world.tick > 3")
@@ -83,7 +88,7 @@ def local(browser, arena, size, grown):
 def controls(browser):
     """A quarter-turn pad gesture, the two action buttons and the temporary camera changes."""
     page = phone(browser)
-    # These gestures test Turn as you walk (auto). The other matches still exercise the default control style.
+    # These gestures always exercise Turn as you walk (auto).
     page.add_init_script("if (!localStorage.prefs) localStorage.prefs=JSON.stringify({fpStyle:'auto'});")
     page.goto(PAGE)
     page.tap("#titleLocal")

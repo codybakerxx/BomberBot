@@ -24,6 +24,7 @@ import './predict.test';
 import './push.test';
 import './friends.test';
 import './firstperson.test';
+import './astra.test';
 import './art.test';
 import './audio.test';
 import './page.test';

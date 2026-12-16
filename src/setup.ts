@@ -1166,8 +1166,8 @@ export const CAMERA = {
 } as const;
 
 /** First person's ways to steer (firstperson.ts `FpStyle`), in the order the View settings list them. */
-export const FP_STYLE_IDS = ['follow', 'auto', 'smart', 'snap', 'corner', 'look', 'swipe'] as const;
-export const FP_STYLE_NAMES = ['Turn as you walk', 'Turn as you walk (auto)', 'Turn as you walk (smart)', 'Snap turns', 'Corner steering', 'Drag to look', 'Swipe to turn'];
+export const FP_STYLE_IDS = ['follow', 'astra', 'auto', 'smart', 'snap', 'corner', 'look', 'swipe'] as const;
+export const FP_STYLE_NAMES = ['Turn as you walk', 'Astra move 1', 'Turn as you walk (auto)', 'Turn as you walk (smart)', 'Snap turns', 'Corner steering', 'Drag to look', 'Swipe to turn'];
 
 /**
  * Turn as you walk's pull toward the four lanes (the owner's ask, 14 December 2026: the turn while moving, with a

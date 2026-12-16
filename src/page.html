@@ -146,8 +146,9 @@
   @media (max-height: 430px) { .quick-pop { max-height: calc(100vh - 56px); overflow-y: auto; } }
   #quickMenu { max-height: calc(100vh - 56px); overflow-y: auto; }
   .view-controls > [hidden], .map-opts[hidden] { display: none; }
-  #viewOpts .opt-choice .opt-value { width: clamp(110px, 35vw, 146px); font-size: 14px; }
-  #quickMenu .opt-choice .opt-value { width: 122px; font-size: 13px; }
+  #viewOpts .opt-choice .opt-value { width: clamp(96px, 32vw, 146px); font-size: 14px; line-height: 1.25; }
+  #quickMenu .opt-choice .opt-value { width: clamp(90px, calc(100vw - 232px), 104px); min-width: 0; font-size: 13px; line-height: 1.2; }
+  #quickMenu .opt-choice .opt-label { font-size: 12px; letter-spacing: .04em; }
   .quick-pop h3 { margin: 2px 4px 0; font: 700 13px/1 var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); }
   .quick-pop .opts > .opt, .quick-pop .opts > .opt-group { background: #131827; }
   .chat-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
