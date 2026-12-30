@@ -45,8 +45,6 @@ interface DOState {
   storage: Storage;
 }
 
-/** How often the round's clock is looked at: each time, the round is stepped up to the time (60 ticks a second), so a tick goes out within this long of when it is due. */
-const FAST_MS = 8;
 /** How often a room tidies itself up (people gone too long, a host gone). */
 const SLOW_MS = 4000;
 /**
@@ -93,8 +91,7 @@ export class RoomDO {
     const client = pair[0];
     const socket = pair[1] as ServerSocket;
     socket.accept();
-    if (!this.room) this.room = new Room(code, random);
-    const room = this.room;
+    let room: Room | null = null;
     const conn: Conn = {
       send(text) {
         try {
@@ -114,16 +111,21 @@ export class RoomDO {
     let member: Member | null = null;
     socket.addEventListener('message', (e: MessageEvent) => {
       const msg = parseMsg<ClientMsg>(e.data);
-      if (!msg || this.room !== room) return;
+      if (!msg) return;
       const now = Date.now();
       if (!member) {
-        if (msg.t === 'hello') member = room.hello(conn, msg, now);
-      } else if (msg.t === 'invite') void this.invite(member, msg.me, conn);
+        if (msg.t !== 'hello') return;
+        // (the room as it is now: one made when this connection was could have come and gone before it said hello,
+        // and its hello was then dropped, leaving the page waiting for an answer)
+        room = this.room ??= new Room(code, random);
+        member = room.hello(conn, msg, now);
+      } else if (!room || this.room !== room) return;
+      else if (msg.t === 'invite') void this.invite(member, msg.me, conn);
       else room.message(member, msg, now);
       this.clocks();
     });
     const gone = (): void => {
-      if (member && this.room === room) room.disconnect(member, conn, Date.now());
+      if (member && room && this.room === room) room.disconnect(member, conn, Date.now());
       member = null;
       this.clocks();
     };
@@ -151,25 +153,17 @@ export class RoomDO {
     conn.send(JSON.stringify(msg));
   }
 
-  /** Start or stop the two clocks: the round's (while one is being played) and the tidying one. */
+  /** Start or stop the two clocks: the round's (while one is being played: `schedule`) and the tidying one. */
   private clocks(): void {
     const room = this.room;
     if (!room || room.empty()) {
-      clearInterval(this.fast);
+      clearTimeout(this.fast);
       clearInterval(this.slow);
       this.fast = this.slow = 0;
       this.room = null;
       return;
     }
-    if (room.busy() && !this.fast) {
-      this.fast = setInterval(() => {
-        room.advance(Date.now());
-        if (!room.busy()) {
-          clearInterval(this.fast);
-          this.fast = 0;
-        }
-      }, FAST_MS) as unknown as number;
-    }
+    this.schedule(room);
     if (!this.slow) {
       this.slow = setInterval(() => {
         room.housekeep(Date.now());
@@ -177,6 +171,27 @@ export class RoomDO {
       }, SLOW_MS) as unknown as number;
     }
     if (!room.anyoneOn()) void this.state.storage.setAlarm?.(Date.now() + AWAKE_MS)?.catch(() => undefined);
+  }
+
+  /**
+   * The round's clock: woken when the next tick is due, so each goes out as it comes due (60 a second). It used to look
+   * every 8 ms, so ticks went out up to 8 ms late, each by a different amount, and everyone's friends had to be drawn
+   * that much further back to walk evenly.
+   */
+  private schedule(room: Room): void {
+    if (this.fast || !room.busy()) return;
+    this.fast = setTimeout(
+      () => {
+        this.fast = 0;
+        if (this.room !== room) return;
+        try {
+          room.advance(Date.now());
+        } finally {
+          this.schedule(room);
+        }
+      },
+      Math.max(1, Math.ceil(room.nextAt() - Date.now())),
+    ) as unknown as number;
   }
 }
 
@@ -356,10 +371,23 @@ export class Friends {
     } catch (e) {
       out = { ok: false, status: 0, reason: String((e as Error)?.message ?? e).slice(0, 200) };
     }
-    const log = (await store.get<LogLine[]>('log')) ?? [];
-    log.push({ at: Date.now(), kind, to: new URL(f.endpoint).hostname, phone: key.slice(2, 8), ...out });
-    await store.put('log', log.slice(-LOG_KEEP));
+    await this.note({ at: Date.now(), kind, to: new URL(f.endpoint).hostname, phone: key.slice(2, 8), ...out });
     return out;
+  }
+
+  /**
+   * Write a send in the log, one after another: a ring goes to every phone at once, and each used to read the log and
+   * write it back at the same time, so only the last phone's line was kept.
+   */
+  private noting: Promise<void> = Promise.resolve();
+  private note(line: LogLine): Promise<void> {
+    this.noting = this.noting
+      .then(async () => {
+        const log = (await this.state.storage.get<LogLine[]>('log')) ?? [];
+        await this.state.storage.put('log', [...log, line].slice(-LOG_KEEP));
+      })
+      .catch(() => undefined); // (only a log: a ring must not fail over it)
+    return this.noting;
   }
 
   /** Tell everyone on the list (but the host) that a room is open. Says how it went, with a line for the host. */

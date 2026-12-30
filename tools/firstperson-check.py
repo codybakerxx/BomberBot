@@ -246,6 +246,35 @@ def fallback(browser):
     print("WebGL fallback ok", flush=True)
 
 
+def taken(browser):
+    """The browser takes the picture away (iOS, the app in the background) just before a frame is drawn, and gives it
+    back: the setting stays on, and first person comes back. It switched itself off for good until 29 December 2026."""
+    page = phone(browser)
+    page.add_init_script("""
+      const get = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (t, ...a) { const x = get.call(this, t, ...a); if (t.startsWith('webgl') && x) window.__gl = x; return x; };
+      const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (f) => raf((t) => {
+        if (window.__take) { window.__take = false; (window.__ext = window.__gl.getExtension('WEBGL_lose_context')).loseContext(); }
+        f(t);
+      });""")
+    page.goto(PAGE)
+    page.tap("#titleLocal")
+    page.tap("#pgMatch")
+    switch(page, "#viewOpts")
+    start(page)
+    page.wait_for_function("!eyes.hidden")
+    page.wait_for_timeout(300)
+    page.evaluate("window.__take = true")
+    page.wait_for_function("eyes.hidden && __gl.isContextLost()")
+    page.wait_for_timeout(200)
+    assert page.evaluate("__game.prefs.firstPerson")
+    page.evaluate("__ext.restoreContext()")
+    page.wait_for_function("!eyes.hidden")
+    page.context.close()
+    print("picture taken away and given back ok", flush=True)
+
+
 def online(browser, url):
     host, guest = phone(browser), phone(browser, True)
     host.goto(url)
@@ -290,6 +319,7 @@ if __name__ == "__main__":
                     local(b, arena, size, grown)
         controls(b)
         fallback(b)
+        taken(b)
         if os.getenv("CHAINS"):
             for scale in [1, 3]:
                 chains(b, scale)

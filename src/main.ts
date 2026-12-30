@@ -12,7 +12,7 @@
  */
 import { createWorld, step, ticksLeft, wireSpot, inRound, stageStarts, World, PlayerInput, type Player, Dir, TICK_HZ, DEATH_TICKS, type GameEvent, tileAt, FLOOR, DX, DY } from './sim';
 import { Bot, BotLevel, BOT_LEVELS, LEVELS, createBot, botInput, createDecoyBrains, decoyInputs } from './bot';
-import { COLORS, NOBODY, botName, colorById, drawAngels, drawBarrel, drawFloor, drawSignalIcon, drawGround, drawHead, drawItemTile, drawStatic, drawDynamic, drawGhosts, drawWireIcon, drawZombieIcon, groundKey, setMap, setOrangeFire, warmSprites } from './render';
+import { COLORS, NOBODY, botName, colorById, drawAngels, drawBarrel, drawFloor, drawSignalIcon, drawGround, drawHead, drawItemTile, drawStatic, drawDynamic, drawGhosts, drawWireIcon, drawZombieIcon, groundKey, setMap, setOrangeFire, warmRound, warmSprites } from './render';
 import { FirstPerson, movesAsTopDown } from './firstperson';
 import { drawBeltIcon } from './factory';
 import { Input, PadReader, pilotAim, typing } from './input';
@@ -23,7 +23,7 @@ import { readDance, type DanceId } from './dances';
 import { createPadNav } from './padnav';
 import { PAD } from './bindings';
 import { createRemap } from './remap';
-import { CAMERA, FP_STYLE_IDS, FP_STYLE_NAMES, LANE_PULL_NAMES, CpuSlot, Guest, ITEM_NAMES, MatchSetup, Prefs, SHARPNESS, SOUND_GROUPS, SOUND_NAMES, TEAMS, arenaOf, clockText, defaultPrefs, defaultSetup, load, readPrefs, readSetup, rollCpus, rollRules, save, wearsCrown, wholeTile, worldConfig } from './setup';
+import { CAMERA, FP_STYLE_IDS, FP_STYLE_NAMES, LANE_PULL_NAMES, CpuSlot, Guest, ITEM_NAMES, MatchSetup, Prefs, SHARPNESS, SOUND_GROUPS, SOUND_NAMES, TEAMS, arenaOf, arenaSize, clockText, defaultPrefs, defaultSetup, load, readPrefs, readSetup, rollCpus, rollRules, save, wearsCrown, wholeTile, worldConfig } from './setup';
 import { BOMB_ICON, Opt, answerConfirm, choice, confirmFirst, confirmOpen, group, closeInfo, heading, infoOpen, mount, note, slider, toggle, wireConfirm, wireFlash } from './ui';
 import { Hand, DEFAULT_SENS, OLD_SENS, SENS_DEG, SENS_MAX, STRAIGHT, sensTilt, standardAims } from './swipe';
 import { Online } from './online';
@@ -268,6 +268,8 @@ let seats: Seat[] = [];
 let meIdx = 0;
 /** Online: a round is being played out from the server's ticks (from its start until back in the lobby). */
 let netRound = false;
+/** Online: which of the room's rounds this page is showing (Score.id). */
+let roundId = -1;
 /** Your own setup and robot on this screen, kept aside while in an online room (the host's are used there). */
 let stash: { setup: MatchSetup; color: string } | null = null;
 /** Your place in the round: player 0 on this screen, wherever the server put you online. */
@@ -411,27 +413,34 @@ function watchZoom(now: number): void {
  * page's. If any of them changes, the canvases have to be made again (see keepSharp).
  */
 let laidOut = { w: 0, h: 0, dpr: 0 };
-function layout(): void {
+/** How the screen is shared out in a round with this many places on the scoreboard, and how high the arena may be. */
+function shares(places: number): { W: number; H: number; dpr: number; portrait: boolean; stacked: boolean; topBar: number; band: boolean; availH: number } {
   const W = window.innerWidth;
   const H = window.innerHeight;
-  const dpr = density();
+  const portrait = H > W * 1.05;
+  // upright phone: menu bar, then a free line one block high (kept for information to come),
+  // then the arena, then controls fill everything below
+  const stacked = portrait && document.body.classList.contains('touch');
+  const topBar = stacked ? 46 : 0;
+  const minControls = stacked ? Math.min(230, H * 0.3) : 0;
+  // upright with more than four players, the scoreboard is a band of its own under the top bar
+  const band = stacked && places > 4;
+  return { W, H, dpr: density(), portrait, stacked, topBar, band, availH: H - topBar - (band ? SCORE_BAND : 0) - minControls };
+}
+/** The tile size (in the canvas's pixels) an arena of `cols` by `rows` is drawn at, for this many players. */
+function tileFor(cols: number, rows: number, players: number): number {
+  const { W, dpr, stacked, band, availH } = shares(Math.max(4, players));
+  // the free line is as tall as one block, so the height has to hold one row more than the arena has
+  return wholeTile(Math.max(8, Math.floor(Math.min((W * dpr) / cols, (availH * dpr) / (rows + (stacked && !band ? INFO_ROWS : 0))))), cols, rows, dpr);
+}
+function layout(): void {
+  const places = Math.max(4, world.players.length);
+  const { W, H, dpr, portrait, stacked, topBar, band } = shares(places);
   const sharper = laidOut.dpr !== 0 && laidOut.dpr !== dpr;
   laidOut = { w: W, h: H, dpr };
   if (sharper && mode === 'lobby') lobby.redraw();
-  const portrait = H > W * 1.05;
-  const isTouch = document.body.classList.contains('touch');
   document.body.classList.toggle('portrait', portrait);
-  // upright phone: menu bar, then a free line one block high (kept for information to come),
-  // then the arena, then controls fill everything below
-  const stacked = portrait && isTouch;
-  const topBar = stacked ? 46 : 0;
-  const minControls = stacked ? Math.min(230, H * 0.3) : 0;
-  const places = Math.max(4, world.players.length);
-  // upright with more than four players, the scoreboard is a band of its own under the top bar
-  const band = stacked && places > 4;
-  const availH = H - topBar - (band ? SCORE_BAND : 0) - minControls;
-  // the free line is as tall as one block, so the height has to hold one row more than the arena has
-  T = wholeTile(Math.max(8, Math.floor(Math.min((W * dpr) / world.w, (availH * dpr) / (world.h + (stacked && !band ? INFO_ROWS : 0))))), world.w, world.h, dpr);
+  T = tileFor(world.w, world.h, world.players.length);
   canvas.width = T * world.w;
   canvas.height = T * world.h;
   const cw = canvas.width / dpr;
@@ -790,6 +799,12 @@ function noEyes(): void {
   eyes.hidden = true;
   first = undefined;
   firstRound = false;
+  if (eyes.getContext('webgl')?.isContextLost()) {
+    // only taken away for now (iOS, the app in the background): the browser says so a moment after it has done it, and
+    // a frame drawn in that moment used to switch first person off for good. It comes back by itself.
+    eyesLost = true;
+    return;
+  }
   prefs.firstPerson = false;
   save('prefs', prefs);
   refreshView();
@@ -850,7 +865,7 @@ function wireLook(): void {
   let turned = false;
   lookZone.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    if (id !== -1) return;
+    if (id !== -1 && !e.isPrimary) return; // (the only finger on the screen: one it still followed was lifted unheard)
     id = e.pointerId;
     x = x0 = e.clientX;
     y0 = e.clientY;
@@ -897,7 +912,7 @@ function wireLook(): void {
   let pt = 0;
   let done = false;
   zone.addEventListener('pointerdown', (e) => {
-    if (pid !== -1) return;
+    if (pid !== -1 && !e.isPrimary) return;
     pid = e.pointerId;
     px = e.clientX;
     py = e.clientY;
@@ -1047,6 +1062,8 @@ function render(time: number): void {
   const looking = drewEyes && mode === 'playing';
   if (lookZone.hidden === looking) lookZone.hidden = !looking;
   if (!drewEyes) drawOverhead(w, time);
+  // (a laptop in hand: flying it is seen from above, so the robots' pictures for that are made meanwhile)
+  else if (w.players[myIdx()].laptop) warmSprites(ctx, w, T, 3);
   // with nothing on it the layer is taken off the screen, so the browser has one big see-through picture
   // fewer to lay over the arena every frame
   if (ghostsShown !== ghostsOn) {
@@ -1090,24 +1107,8 @@ function finish(title: string, text: string): void {
   overShown = true;
   roundLive = false;
   $('resultTitle').textContent = title;
-  $('resultText').textContent = text;
-  $('resultText').hidden = !text;
-  const done = matchWinner >= 0;
-  $('again').textContent = done ? 'Rematch' : 'Next round';
-  $('change').textContent = 'Lobby'; // (on this screen: Next round and Lobby, the owner's words; it was Menu)
-  $('again').hidden = false;
-  $('toMatch').hidden = false;
-  if (net) {
-    // online the round is played out, and only the host moves everyone on
-    const decided = !!world.over;
-    $('again').hidden = !net.isHost || !decided;
-    $('change').textContent = done && net.isHost ? 'Lobby' : 'Menu';
-    $('toMatch').hidden = !(done && net.isHost); // (mid-match, the host has it in the menu)
-    if (decided && !net.isHost) {
-      $('resultText').textContent = `${text ? text + ' ' : ''}${hostName()} starts the ${done ? 'rematch' : 'next round'}.`;
-      $('resultText').hidden = false;
-    }
-  }
+  resultSaid = text;
+  fillResult();
   if (menuUp) {
     if (mode === 'pause') fillPause();
     return;
@@ -1117,6 +1118,31 @@ function finish(title: string, text: string): void {
     ($('again').hidden ? $('change') : $('again')).focus({ preventScroll: true });
   }
   fitResult(); // (its text and buttons differ each time)
+}
+
+/** What the result panel says under its title, before who starts the next round (`fillResult`). */
+let resultSaid = '';
+/**
+ * The result panel's words and buttons. Online the round is played out and only the host moves everyone on: filled
+ * again whenever the room changes (`onRoom`), since the host may leave while the panel is up, and whoever hosts
+ * then had no Next round button on it (found 29 December 2026).
+ */
+function fillResult(): void {
+  const done = matchWinner >= 0;
+  let text = resultSaid;
+  $('again').textContent = done ? 'Rematch' : 'Next round';
+  $('change').textContent = 'Lobby'; // (on this screen: Next round and Lobby, the owner's words; it was Menu)
+  $('again').hidden = false;
+  $('toMatch').hidden = false;
+  if (net) {
+    const decided = !!world.over;
+    $('again').hidden = !net.isHost || !decided;
+    $('change').textContent = done && net.isHost ? 'Lobby' : 'Menu';
+    $('toMatch').hidden = !(done && net.isHost); // (mid-match, the host has it in the menu)
+    if (decided && !net.isHost) text = `${text ? text + ' ' : ''}${hostName()} starts the ${done ? 'rematch' : 'next round'}.`;
+  }
+  $('resultText').textContent = text;
+  $('resultText').hidden = !text;
 }
 
 /** "3–1–0" in scoreboard order, for the end of a match. */
@@ -1287,8 +1313,8 @@ function advance(inputs: (PlayerInput | undefined)[]): void {
     // You are out and the others are still at it. The round carries on behind this panel, and its
     // winner still gets the win. On this screen Next round does not wait for it; online it is played out.
     finish(
-      blastedBy === CRUSHED ? 'You got crushed' : blastedBy === TRAIN ? 'You got run over' : 'You got blasted',
-      `${howOut()} The others are still fighting. ${net ? 'The last robot standing wins the round.' : 'Next round gives this round to one of them at random.'}`,
+      blastedBy === CRUSHED ? 'You got crushed' : blastedBy === TRAIN ? 'You got run over' : blastedBy === -1 ? 'You are out' : 'You got blasted',
+      `${howOut()} The others are still fighting. ${net ? 'The last robot standing wins the round.' : 'Next round gives this round to one of them at random.'}`.trim(),
     );
   }
 }
@@ -1331,6 +1357,7 @@ function onSide(i: number, of: number): boolean {
 function howOut(): string {
   const me = world.players[myIdx()];
   const who = world.players[blastedBy];
+  if (blastedBy === -1) return ''; // (online: this page was away when it happened)
   if (blastedBy === TRAIN) return 'The train hit you.';
   if (blastedBy === BITTEN) return 'A zombie got you.';
   if (blastedBy === WIRE_BLAST) {
@@ -1357,23 +1384,41 @@ function hailWorthy(): boolean {
   return onSide(mi, matchWinner) && bots.every((b) => b.level === 'hard' && !onSide(b.id, matchWinner));
 }
 let hailing = false;
+/** Take the win animation off the screen, if one is playing. */
+let endShow = (): void => {};
+/** Which win animation is playing: one that has been taken off (`stopShow`) says nothing more. */
+let showNo = 0;
 /** The sounds and settings the win animations need, and `then` once one has gone. */
 function showHooks(then: () => void) {
   hailing = true;
+  const no = ++showNo;
   return {
     slam: sfx.slam,
     firework: sfx.firework,
     density,
     calm: prefs.calm,
     done: () => {
+      if (no !== showNo) return;
       hailing = false;
       then();
     },
   };
 }
+/**
+ * The screen has moved on (another round, the lobby, the title): the win animation goes, and what was to follow it
+ * (the result panel) does not. Online the host can start the next round, or take everyone back to the lobby, while
+ * someone else's animation is still playing; its panel then came up over the new round, whose robot could not be
+ * moved until it was over (found 29 December 2026).
+ */
+function stopShow(): void {
+  if (!hailing) return;
+  hailing = false;
+  showNo++;
+  endShow();
+}
 /** Play ALL HAIL THE HUMAN over the screen, then `then` (the result panel). */
 function hail(then: () => void): void {
-  playHail(
+  endShow = playHail(
     {
       hero: colorById(world.players[myIdx()].colorId),
       cpus: bots.map((b) => colorById(world.players[b.id].colorId)),
@@ -1386,7 +1431,7 @@ function hail(then: () => void): void {
  * on this screen and online (not with other people on this screen, where the panel names the winner), then `then`.
  */
 function won(then: () => void, show: Show = YOU_WON): void {
-  playWon(colorById(world.players[myIdx()].colorId), showHooks(then), show);
+  endShow = playWon(colorById(world.players[myIdx()].colorId), showHooks(then), show);
 }
 /**
  * Which win animation a decided round gets (the owner's ask, 28 November 2026: every win, in every mode and
@@ -1446,10 +1491,10 @@ function announce(): void {
     const text = `${teams ? `${sideName(matchWinner)}. ` : ''}First to ${setup.firstTo}. Final score ${scoreLine()}.`;
     finish(title, text);
   }
-  else if (matchWinner >= 0) finish(`${sideName(matchWinner)} wins the match`, `First to ${setup.firstTo}. Final score ${scoreLine()}.${me.alive ? '' : ' ' + how}`);
+  else if (matchWinner >= 0) finish(`${sideName(matchWinner)} wins the match`, `First to ${setup.firstTo}. Final score ${scoreLine()}.${me.alive ? '' : ' ' + how}`.trim());
   else if (winner >= 0 && onSide(mi, winner)) finish(teams ? 'Your team wins the round' : 'You win the round', `${teams ? `${sideName(winner)}, last side standing.` : 'Last bot standing.'} ${wins[mi]} of ${setup.firstTo} to win the match.`);
   else if (winner >= 0) finish(`${sideName(winner)} wins the round`, me.alive ? '' : how);
-  else finish('Draw', me.alive ? 'Nobody was left standing.' : `${how} Nobody was left standing.`);
+  else finish('Draw', me.alive ? 'Nobody was left standing.' : `${how} Nobody was left standing.`.trim());
 }
 
 let last = performance.now();
@@ -1505,7 +1550,9 @@ function smoothness(): string {
   const fps = Math.round((n / total) * 1000);
   const pct = (late / n) * 100;
   const ms = (v: number): string => `${v < 10 ? Math.round(v * 10) / 10 : Math.round(v)} ms`;
-  return `Smoothness, the last ${Math.round(total / 1000)} s of play: ${fps} frames a second, ${pct < 0.1 && late ? 'under 0.1' : Math.round(pct * 10) / 10}% of frames late (the slowest ${ms(gaps[n - 1])}). The game's own work: usually ${ms(works[Math.floor(n / 2)])} a frame, up to ${ms(works[Math.floor(n * 0.99)])} in its busiest frames.`;
+  // (an iPhone's Low Power Mode, and other phones' battery savers, hold every page to thirty frames a second)
+  const held = usual > 31 && usual < 36 ? ' Your phone is holding the game to 30 frames a second, as Low Power Mode does: with that off it moves twice as smoothly.' : '';
+  return `Smoothness, the last ${Math.round(total / 1000)} s of play: ${fps} frames a second, ${pct < 0.1 && late ? 'under 0.1' : Math.round(pct * 10) / 10}% of frames late (the slowest ${ms(gaps[n - 1])}). The game's own work: usually ${ms(works[Math.floor(n / 2)])} a frame, up to ${ms(works[Math.floor(n * 0.99)])} in its busiest frames.${held}`;
 }
 function frameWork(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -1547,7 +1594,27 @@ function frameWork(now: number): void {
   }
   // the title screen, the lobby and Settings cover everything, so the arena behind them is not drawn
   if (mode === 'title') renderTitle(now / 1000);
-  else if (mode !== 'lobby' && mode !== 'settings') render(now / 1000);
+  else if (mode === 'lobby') getReady(now);
+  else if (mode !== 'settings') render(now / 1000);
+}
+
+/** When the screen was last touched, a key pressed or a page scrolled (performance.now()). */
+let touchedAt = 0;
+for (const type of ['pointerdown', 'pointermove', 'pointerup', 'keydown', 'wheel', 'scroll'])
+  window.addEventListener(type, () => (touchedAt = performance.now()), { passive: true, capture: true });
+/** How long the lobby has to have been left alone, and how much of each frame is then taken (the lobby's own work is about 1). */
+const IDLE_MS = 400;
+const READY_MS = 8;
+/**
+ * In the lobby, while nobody is touching anything: the robots' pictures and fire for the round as it is set up now,
+ * a few thousandths of a second's worth a frame, so that its first second runs as smoothly as the rest. (First
+ * person draws its robots another way, robot3d.ts.)
+ */
+function getReady(now: number): void {
+  if (now - touchedAt < IDLE_MS || prefs.firstPerson) return;
+  const colours = [myColor, ...guests.map((g) => g.colorId), ...setup.cpus.map((c) => c.colorId)];
+  const { cols, rows } = arenaSize(setup, guests.length);
+  warmRound(colours, tileFor(cols + 2, rows + 2, colours.length), READY_MS); // (its outer wall too)
 }
 
 // ---------------------------------------------------------------- title screen
@@ -1833,6 +1900,7 @@ $('handRight').addEventListener('click', () => {
 
 /** Hide every screen and panel over the game: the lobby, Settings, the menu, the result panel. */
 function hideScreens(): void {
+  stopShow();
   hideBellTip();
   chat.close();
   quick.close();
@@ -1894,7 +1962,7 @@ const lobbyHost: LobbyHost = {
       // online: your robot, Ready and dance go to the room; the setup too if you host. Your own setup on
       // this screen is kept as it was.
       net.meChanged(myColor, lobby.isReady(), myDance, myName);
-      if (net.isHost) net.send({ t: 'setup', setup });
+      if (net.isHost) net.setupChanged(setup);
       try {
         localStorage.setItem('myDance', myDance);
       } catch {
@@ -1977,6 +2045,7 @@ function newMatch(again = true): void {
   angelTipShown = false;
   hordeTipShown = false;
   laptopTipShown = false;
+  kindTipsShown.clear();
   start();
 }
 /** Start the next round of the match in a fresh arena. */
@@ -2007,6 +2076,7 @@ function watch(): void {
   acc = 0;
   hideScreens();
   mode = 'over';
+  fillResult(); // (online the host may have changed while the menu was open)
   result.hidden = false;
   fitResult();
 }
@@ -2470,7 +2540,7 @@ $('pauseLeave').addEventListener('click', () =>
  */
 function settleUnfinished(): boolean {
   if (counted || world.over) return true;
-  const still = world.players.filter((p) => p.id > 0 && p.alive && !p.zombie);
+  const still = world.players.filter((p) => p.id > 0 && inRound(p)); // (one waiting to come back with a life left is still in)
   if (!still.length) return true; // everyone is out: a draw, no point
   const w = still[Math.floor(Math.random() * still.length)].id;
   counted = true;
@@ -2669,16 +2739,22 @@ function heard(id: number, text: string): void {
   if (who) sayNet(`${who.name || botName(colorById(who.colorId))}: ${text}`, 3500);
 }
 
-/** The room changed (online.ts): who is in it, the host, the setup, and whether a match is on. */
-function onRoom(m: Extract<ServerMsg, { t: 'room' }>): void {
+/**
+ * The room changed (online.ts): who is in it, the host, the setup, and whether a match is on. `late`: the server said
+ * this before it had this page's latest change, so the setup and your robot stay as they are here until its answer to
+ * that comes (they went back for a moment on every step of a slider the host dragged).
+ */
+function onRoom(m: Extract<ServerMsg, { t: 'room' }>, late = false): void {
   if (!net) return;
   roomPeople = m.members.map((x) => ({ id: x.id, name: x.name, colorId: x.colorId }));
   const mine = m.members.find((x) => x.id === m.you);
   if (!mine) return;
   if (!stash) stash = { setup, color: myColor };
-  const moved = mine.colorId !== myColor;
-  setup = JSON.parse(JSON.stringify(m.setup));
-  myColor = mine.colorId;
+  const moved = !late && mine.colorId !== myColor;
+  if (!late) {
+    setup = JSON.parse(JSON.stringify(m.setup));
+    myColor = mine.colorId;
+  }
   // everyone else in the room shows in the lobby as another player (lobby.ts reads them as guests)
   guests.length = 0;
   m.members.forEach((x, k) => {
@@ -2700,6 +2776,8 @@ function onRoom(m: Extract<ServerMsg, { t: 'room' }>): void {
     // just joined: on to the room's lobby. A reload of this page comes straight back here (sessionStorage).
     try {
       sessionStorage.setItem('onlineRoom', m.code);
+      // (the link that led here has done its work: left in the address, it would open its room again after another)
+      if (location.search) history.replaceState(null, '', location.pathname);
     } catch {
       /* optional */
     }
@@ -2713,17 +2791,24 @@ function onRoom(m: Extract<ServerMsg, { t: 'room' }>): void {
     }
     return;
   }
-  if (netRound && !m.playing) {
+  if (netRound && !inMatch) {
     // the host ended the match: everyone back to the lobby, to press Ready again (the host on the Match page if
-    // it asked for match settings)
+    // it asked for match settings). Or it ended while this page was away and another is on without you: you wait
+    // for the next in the lobby (you were left in the old round, standing still, until 29 December 2026)
     netRound = false;
     showLobby(true, toMatchPage ? 'match' : undefined);
     toMatchPage = false;
     lobby.setReady(mine.ready, true);
     return;
   }
-  if (mode === 'lobby') lobby.setReady(mine.ready, moved);
-  else if (mode === 'pause') fillPause();
+  if (mode === 'lobby') {
+    if (late) lobby.redraw();
+    else lobby.setReady(mine.ready, moved);
+  } else if (mode === 'pause') fillPause();
+  else if (mode === 'over') {
+    fillResult(); // (whoever hosts now has the button for the next round)
+    fitResult();
+  }
 }
 
 /**
@@ -2732,8 +2817,11 @@ function onRoom(m: Extract<ServerMsg, { t: 'room' }>): void {
  */
 function onRound(w: World, s: Seat[], score: Score, fresh: boolean): void {
   if (!net) return;
-  const inRound = netRound && (mode === 'playing' || mode === 'over' || mode === 'pause' || (mode === 'settings' && setFrom === 'pause'));
-  if (fresh) bubbles.clear();
+  const here = netRound && (mode === 'playing' || mode === 'over' || mode === 'pause' || (mode === 'settings' && setFrom === 'pause'));
+  // the round this page is showing, sent whole again, or another, begun while this page was away?
+  const same = !fresh && here && score.id === roundId;
+  roundId = score.id;
+  if (!same) bubbles.clear();
   world = w;
   bots = [];
   seats = s;
@@ -2746,14 +2834,21 @@ function onRound(w: World, s: Seat[], score: Score, fresh: boolean): void {
   scoreKey = '';
   timerKey = '';
   netRound = true;
-  if (!fresh && inRound) {
-    // the same round, put right: carry on where it is
+  if (same) {
+    // the same round, put right: carry on where it is. If it was decided while this page was away, say so now (it
+    // used to say nothing, and a host was left with no Next round button)
+    const news = !!w.over && !counted;
     counted = !!w.over;
     redrawStatic();
+    if (news) {
+      decidedAt = clock;
+      if (w.over!.winner >= 0) sfx.win();
+      announce();
+    }
     return;
   }
   firstRound = false;
-  if (fresh && roundNo <= 1) {
+  if (roundNo <= 1) {
     angelTipShown = laptopTipShown = hordeTipShown = false; // a new match
     kindTipsShown.clear();
   }
@@ -3532,6 +3627,7 @@ window.addEventListener('pageshow', () => {
   sharpAt = 0;
   net?.wake();
 });
+window.addEventListener('online', () => net?.wake()); // (the phone is back on a network)
 // the keyboard closing (a name, a room code) can leave the page shifted up: put it back once it has gone
 document.addEventListener('focusout', () => setTimeout(() => {
   unshift();
@@ -3580,7 +3676,8 @@ try {
 showTitle();
 requestAnimationFrame(frame);
 // a link to a room (?room=CODE): straight to joining it
-// (and a reload while in a room goes straight back into it)
+// (and a reload while in a room goes straight back into it; but not when the link is to another: an invite tapped
+// while the page was still in a room opened the old room again)
 {
   const code = readCode(new URLSearchParams(location.search).get('room'));
   let again = '';
@@ -3589,7 +3686,7 @@ requestAnimationFrame(frame);
   } catch {
     /* optional */
   }
-  if (again) {
+  if (again && (!code || code === again)) {
     openOnlineSheet(again);
     joinOnline(again);
   } else if (code) openOnlineSheet(code, `Join room ${code}?`);

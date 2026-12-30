@@ -312,6 +312,20 @@ assert.strictEqual(info.setup.firstTo, 2);
 assert.strictEqual(info.setup.cpus.length, 1);
 assert.notStrictEqual(info.setup.cpus[0].colorId, 'blue', 'a CPU player cannot wear a person’s robot');
 
+// the room is sent with the number of the page's last change taken in, so it can tell an answer from before its
+// latest one; a change that is not taken is answered too, so a page never waits for ever
+say(host, { t: 'setup', setup: { ...info.setup, firstTo: 2 }, n: 7 });
+assert.strictEqual(host.last('room')!.n, 7, 'the host is told its change is in');
+assert.strictEqual(friend.last('room')!.n, 0, 'and the friend how far its own are');
+say(friend, { t: 'me', colorId: cpuColour, ready: true, dance: 'wave', name: 'Sam', n: 3 });
+assert.ok(friend.last('room')!.n === 3 && host.last('room')!.n === 7);
+{
+  const n = host.sent.length;
+  say(friend, { t: 'setup', setup: { ...info.setup, firstTo: 9 }, n: 4 });
+  assert.ok(friend.last('room')!.n === 4 && friend.last('room')!.setup.firstTo === 2, 'a change that is not theirs to make: told how things are');
+  assert.strictEqual(host.sent.length, n, 'and nobody else is bothered');
+}
+
 say(host, { t: 'start' });
 assert.ok(host.last('room')!.playing);
 const round = friend.last('round')!;
@@ -373,6 +387,33 @@ assert.ok(host.acks[0] > 50 && host.acks[1] > 2 && host.acks[2] === 0, 'the serv
   assert.ok(pong.c === 7 && typeof pong.d === 'number' && Math.abs(pong.d - (room.world!.tick + 1)) < 1.01, 'a pong says where the round’s clock stands');
 }
 
+// each press is passed on to the other people the moment the server has it, ahead of the tick it is for
+{
+  host.sent.length = friend.sent.length = 0;
+  const v = packInput({ dir: 2, a: true, b: false });
+  const k = room.world!.tick + 1 + 6;
+  press(host, v, 6);
+  assert.deepStrictEqual(friend.sent, [{ t: 'soon', s: 0, k, v, n: host.n }], 'the friend is told at once: whose, for which tick, and what');
+  assert.strictEqual(host.sent.length, 0, 'the one who pressed is not');
+  // (one the server does not take is not passed on either)
+  say(host, { t: 'in', v, k, n: host.n, e: host.ep });
+  say(host, { t: 'in', v, k, n: host.n + 1, e: host.ep - 1 });
+  assert.strictEqual(friend.sent.length, 1);
+  press(host, 0, 8);
+  run(20 * TICK_MS);
+}
+// the round is stepped as each tick comes due: the server asks when that is
+{
+  const at = room.nextAt();
+  const tick = room.world!.tick;
+  assert.ok(at > now && at <= now + TICK_MS, 'the next tick is due within a tick');
+  room.advance(at - 0.01);
+  assert.strictEqual(room.world!.tick, tick, 'not before');
+  room.advance(at);
+  assert.strictEqual(room.world!.tick, tick + 1, 'and then');
+  now = at;
+}
+
 // a dropped page comes back in the middle of the round and carries on in step
 room.disconnect(friend.member!, friend.conn, now);
 run(500);
@@ -394,10 +435,13 @@ say(back, { t: 'next' });
 assert.strictEqual(room.score.roundNo, n, 'a guest cannot start the next round');
 say(back, { t: 'restart' });
 assert.strictEqual(room.score.roundNo, n, 'a guest cannot restart');
+const wasId = room.score.id;
 say(host, { t: 'next' });
 assert.strictEqual(room.score.roundNo, n + 1, 'the host starts the next round');
+assert.strictEqual(host.last('round')!.score.id, wasId + 1, 'every round has a number of its own');
 say(host, { t: 'restart' });
 assert.strictEqual(room.score.roundNo, 1, 'the host restarts the match from round 1');
+assert.strictEqual(host.last('round')!.score.id, wasId + 2, 'the first round again is another round');
 assert.ok(room.score.wins.every((w) => w === 0));
 
 // the host takes everyone back to the lobby; Ready has to be pressed again

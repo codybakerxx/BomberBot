@@ -209,11 +209,11 @@ export function ring(n: number): { x: number; y: number; facing: Dir; from: numb
   return out;
 }
 
-/** ALL HAIL THE HUMAN over the whole screen. Returns a function that skips it. */
+/** ALL HAIL THE HUMAN over the whole screen. Returns a function that takes it off at once. */
 export function playHail(cast: HailCast, hooks: HailHooks): () => void {
   return playShow(HAIL, cast, hooks);
 }
-/** YOU WON! over the whole screen (`cast.cpus` is not used). Returns a function that skips it. */
+/** YOU WON! over the whole screen (`cast.cpus` is not used). Returns a function that takes it off at once. */
 export function playWon(hero: BotColor, hooks: HailHooks, show: Show = YOU_WON): () => void {
   return playShow(show, { hero, cpus: [] }, hooks);
 }
@@ -597,7 +597,7 @@ function playShow(show: Show, cast: HailCast, hooks: HailHooks): () => void {
   document.addEventListener('visibilitychange', onHide);
   size();
   raf = requestAnimationFrame(frame);
-  return skip;
+  return close;
 }
 
 /** A colour from '#rrggbb' with an alpha. */

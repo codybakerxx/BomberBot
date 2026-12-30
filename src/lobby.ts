@@ -166,7 +166,8 @@ export function createLobby(host: LobbyHost): {
   let popMine = false;
   /** whether you have pressed Ready (with the colour you are showing). Lost when another colour is picked. */
   let ready = false;
-  const wide = (): boolean => window.matchMedia('(min-width: 820px) and (min-height: 480px)').matches;
+  const wideScreen = window.matchMedia('(min-width: 820px) and (min-height: 480px)');
+  const wide = (): boolean => wideScreen.matches;
   const s = (): MatchSetup => host.setup;
   const guests = (): Guest[] => host.guests;
   /** everyone in the match: you, the other players here, the CPU players */
@@ -204,8 +205,12 @@ export function createLobby(host: LobbyHost): {
   }
   /** Show a colour on your robot (not yours until Ready). Any colour, a CPU player's included. */
   function setPick(id: string): void {
+    const was = ready;
     pick = id;
     if (id !== host.myColor) ready = false;
+    // online, the room is told you are not ready any more: otherwise it still had you as ready in your old robot,
+    // and put it back on your screen each time anyone in the room changed anything
+    if (was && !ready && net()) host.save();
     refresh();
   }
   /** The next colour that way, past `skip` (other players' own). */
@@ -377,6 +382,9 @@ export function createLobby(host: LobbyHost): {
     };
     area.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      // the first finger on the screen, and one is still being followed: its lift was never heard (the app left in the
+      // middle of a drag). Without this the map, its dots and the Start under it stayed dead until a reload
+      if (id !== -1 && e.isPrimary) letGo(new PointerEvent('pointercancel', { pointerId: id }), true);
       if (id !== -1 || !canEdit() || cv.width < 2) return;
       id = e.pointerId;
       x0 = e.clientX;
@@ -990,9 +998,8 @@ export function createLobby(host: LobbyHost): {
     recolour(s(), inOrder(), colour);
     changed();
   }
-  function drawBotOn(cv: HTMLCanvasElement, colorId: string, fill = 0.92): void {
+  function drawBotOn(cv: HTMLCanvasElement, colorId: string, fill = 0.92, r: { width: number; height: number } = cv.getBoundingClientRect()): void {
     const dpr = host.density();
-    const r = cv.getBoundingClientRect();
     const w = Math.round((r.width || cv.clientWidth || 56) * dpr);
     const h = Math.round((r.height || cv.clientHeight || 72) * dpr);
     if (cv.width !== w || cv.height !== h) {
@@ -1300,8 +1307,10 @@ export function createLobby(host: LobbyHost): {
       }
       box.append(row);
     }
-    // the canvases have their size only once they are on the page
-    for (const [cv, id] of cvs) drawBotOn(cv, id);
+    // the canvases have their size only once they are on the page (all of them measured first, then drawn: measured
+    // and drawn one by one, the browser laid the whole page out again for each)
+    const boxes = cvs.map(([cv]) => cv.getBoundingClientRect());
+    cvs.forEach(([cv, id], i) => drawBotOn(cv, id, undefined, boxes[i]));
     $('playerCount').textContent = `${total()} of ${MAX_CPUS + 1}`;
   }
 
@@ -1400,6 +1409,15 @@ export function createLobby(host: LobbyHost): {
   };
   window.addEventListener('pointerup', (e) => endDrag(e, true));
   window.addEventListener('pointercancel', (e) => endDrag(e, false));
+  // (a card whose finger was lifted unheard, as when the app is left in the middle of a drag: put back at the next
+  // touch, or it hung over the page and nothing scrolled)
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (drag && e.isPrimary && e.pointerId !== drag.id) endDrag(new PointerEvent('pointercancel', { pointerId: drag.id }), false);
+    },
+    true,
+  );
   // (the page must not scroll under a card being dragged)
   document.addEventListener(
     'touchmove',
@@ -1948,7 +1966,10 @@ export function createLobby(host: LobbyHost): {
   function guestReady(pad: number): void {
     const g = guestOf(pad);
     if (!g || humanColours(pad).has(g.pick)) return;
-    if (g.pick !== g.colorId) for (const c of s().cpus) if (c.colorId === g.pick) c.colorId = g.colorId;
+    if (g.pick !== g.colorId) {
+      for (const c of s().cpus) if (c.colorId === g.pick) c.colorId = g.colorId;
+      swapTeams(s(), g.pick, g.colorId); // (they keep their side, and so does the CPU player, as when you change robot)
+    }
     g.colorId = g.pick;
     g.ready = true;
     changed();
@@ -2013,7 +2034,8 @@ export function createLobby(host: LobbyHost): {
       void tag.offsetWidth; // so the animation starts again
       tag.classList.add('pop');
     }
-    buildSlots();
+    // (the cards only while they are on the screen: they were made again on every step of a slider on the Match page)
+    if (page === 'players' || wide()) buildSlots();
     refreshAll();
     // the arena
     const a = arenaOf(s());
@@ -2030,7 +2052,7 @@ export function createLobby(host: LobbyHost): {
       b.setAttribute('aria-pressed', String(id === a.id));
       b.setAttribute('aria-label', `${ARENAS.find((x) => x.id === id)!.name} size, ${size.cols} by ${size.rows} blocks${size.grown ? `, grown for more than ${GROW_AFTER} players` : ''}`);
     }
-    if (!$('lobbyMatch').hidden || window.matchMedia('(min-width: 820px) and (min-height: 480px)').matches) drawArena();
+    if (!$('lobbyMatch').hidden || wide()) drawArena();
     // the mode bubbles: the one the rules are lit; none, and Custom beside the heading, once a rule is changed
     const mode = modeOf(s(), host.myColor);
     $('modeNow').textContent = mode === 'custom' ? 'Custom' : '';
@@ -2084,6 +2106,11 @@ export function createLobby(host: LobbyHost): {
     go.hidden = ro;
     ($('arenaStart') as HTMLButtonElement).hidden = ro;
   }
+
+  // a tablet turned on its side, or a window made wider: both pages show from now on, or only one
+  wideScreen.addEventListener?.('change', () => {
+    if (!$('lobby').hidden) refresh();
+  });
 
   return {
     show(p?: LobbyPage, fresh = false): void {

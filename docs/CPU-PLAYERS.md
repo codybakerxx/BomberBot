@@ -272,6 +272,8 @@ A round has no end of its own: the timer runs 1 minute 30, the blocks take 50 se
 | Normal | 0.0% | 31.3% | 38.8% | 2.1% | 3.3% | 24.6% | 1 of 60 | 0 of 60 | 156 s |
 | Hard | 0.0% | 20.4% | 53.3% | 0.0% | 1.7% | 23.8% | 2 of 60 | 1 of 60 | 149 s |
 
+(29 December 2026, with a bomb carried by a robot under a falling block going with it: every run again, all five, within noise of the table, blasted itself still 0 everywhere; Beginner 15.8% shut in, 52.9% caught, 24.2% won; Normal 32.9%, 40.8%, 24.6%; Hard 17.9%, 55.4%, 23.8%; one of each, Hard won 82.2%; one against one, Hard v Beginner 58 to 2, Hard v Normal 47 to 12, Normal v Beginner 51 to 9.)
+
 (12 December 2026, later, with the overclock and the scrambler and with decoys roaming and dropping fake bombs: blasted itself 0 in every row, and 0 of the CPU players in the `versus` run on all five maps; Beginner 15.8% shut in, 52.5% caught, 24.2% won; Normal and Hard within noise of the rows above (Hard 18.8%, 55.0%, 23.3%); one of each, Hard won 80.6%. Before `cpu-matches.ts` counted a rival decoy's fake as shutting a bot in, 1 robot in 240 at each level, and 3 Hards in 240 across ice and Blackout, were put down as having blasted themselves: replayed, every one stood between its own bomb and a rival decoy's fakes.)
 
 (12 December 2026, with the bubble in about six arenas in ten: every row within noise of the table, blasted itself still 0 everywhere; Beginner 13.8% shut in, 50.8% caught, 25.0% won; Normal 30.4%, 43.8%, 24.6%; Hard 21.7%, 51.7%, 24.2%, 2 of 60 not decided. The solo, versus, alone and duel runs likewise: no CPU player blasted itself, and none walked into a trip wire.)

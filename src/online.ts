@@ -13,6 +13,9 @@
  *   for the whole world and carries on from it.
  * - Pings: every 15 seconds to keep the connection open; in a round twice a second, to keep the picture's
  *   clock in step with the server's (predict.ts).
+ * - A connection that goes silent without closing (`listen`, `ask`): a phone going from Wi-Fi to mobile data can
+ *   leave one looking open that is long dead. Another is made beside it (`second`), and whichever speaks first is
+ *   kept: so one that was only slow loses nothing, and a dead one costs about two seconds of a round.
  */
 import { PROTOCOL, makeCode, parseMsg, type BellAnswer, type ClientMsg, type MemberInfo, type Score, type Seat, type ServerMsg, type WorldData } from './net';
 import { Predictor } from './predict';
@@ -21,8 +24,12 @@ import type { MatchSetup } from './setup';
 import type { DanceId } from './dances';
 
 export interface OnlineHooks {
-  /** the room changed: who is in it, the host, the setup, whether a match is on */
-  room(msg: Extract<ServerMsg, { t: 'room' }>): void;
+  /**
+   * the room changed: who is in it, the host, the setup, whether a match is on. `late`: the server said this before it
+   * had your latest change (its answer to that is still to come), so what it says of the setup, your robot and Ready
+   * is older than what this page shows
+   */
+  room(msg: Extract<ServerMsg, { t: 'room' }>, late: boolean): void;
   /** a round starts */
   round(cfg: WorldConfig, seats: Seat[], score: Score): void;
   /** the whole world, to carry on from (after a dropped connection, or out of step) */
@@ -53,10 +60,40 @@ const FIRST_PING_MS = 110;
  * leaving the app for a while should not lose the room; it was 60 s, counted from the drop).
  */
 const RETRY_FOR_MS = 5 * 60_000;
-/** Back in view with what looks like a live connection: if the server says nothing within this long of a ping, it is dead. */
-const PROBE_MS = 2500;
+/**
+ * In a round the server is never quiet: sixty ticks a second, and an answer to every ping. So this long without a
+ * word (ms) means the connection is dead, though the browser may not find out for a minute or more. The round stood
+ * still for all of it (the owner's ask, 29 December 2026: reconnect faster).
+ */
+const SILENT_MS = 1500;
+/** Time counts towards that in frames of at most this long: a page that was held up has words waiting that it has not read yet. */
+const SILENT_STEP = 100;
+/** Back in view with what looks like a live connection: if the server says nothing within this long of a ping, another is made. */
+const PROBE_MS = 1000;
 /** A message every so often keeps the connection from being closed as idle, and measures the delay. */
 const PING_MS = 15_000;
+/** ...and one not answered within this long finds a dead connection in the lobby too. */
+const PONG_MS = 4000;
+/** One being made beside a silent one that has not opened in this long is given up, and another made. */
+const AGAIN_MS = 4000;
+/** One being made with no answer from the room in this long is given up (a browser can try for a minute, on a network that has gone). */
+const CONNECT_MS = 8000;
+/** The host's changes to the match go out at most this often: a slider being dragged changes it on every frame, and each change was sent to everyone, twice. */
+const SETUP_GAP_MS = 120;
+
+/** Be done with a connection: nothing it does from now on is heard. */
+function shut(ws: WebSocket | null): void {
+  if (!ws) return;
+  ws.onopen = ws.onmessage = ws.onclose = null;
+  try {
+    ws.close();
+  } catch {
+    /* already gone */
+  }
+}
+
+/** What a `me` says, to tell whether anything in it has changed. */
+const meText = (colorId: string, ready: boolean, dance: DanceId, name: string): string => JSON.stringify([colorId, ready, dance, name]);
 
 /** This page's id for itself, kept while it is open (a reload keeps it; a new tab gets its own). */
 function pageKey(): string {
@@ -95,7 +132,15 @@ export class Online {
   private lostAt = 0;
   private retry = 0;
   private pinger = 0;
+  /** waiting for a sign of life (`ask`, `second`), and until when */
   private probe = 0;
+  private probeBy = 0;
+  private giveUp = 0;
+  /** a connection being made beside one that has gone silent */
+  private spare: WebSocket | null = null;
+  /** how long the server has been silent, in frames of a round (ms), and the last of those frames */
+  private silent = 0;
+  private frameAt = 0;
   /** when the server last said anything (Date.now()) */
   private lastHeard = 0;
   /** the round on this page (predict.ts), while one is being played */
@@ -105,6 +150,11 @@ export class Online {
   /** the round's pings: when the next is due, and how many quick ones are left */
   private pingAt = 0;
   private quick = 0;
+  /** `me` and `setup` messages sent on this connection (`n` in them); what the last `me` said; the setup waiting to go */
+  private said = 0;
+  private meSaid = '';
+  private nextSetup: MatchSetup | null = null;
+  private setupTimer = 0;
   /** the last few round trips, for `rtt` */
   private trips: number[] = [];
   /** checksums compared and how many differed, and presses that reached the server late, over this visit */
@@ -150,77 +200,163 @@ export class Online {
       this.dropped();
       return;
     }
+    const made = Date.now();
+    this.use(ws);
+    clearTimeout(this.giveUp);
+    this.giveUp = window.setTimeout(() => {
+      if (this.ws !== ws || this.lastHeard >= made) return; // (it has answered)
+      shut(ws);
+      this.dropped();
+    }, CONNECT_MS);
+  }
+
+  /** `ws` is the connection from now on: hello as soon as it is open, and what it says is taken. */
+  private use(ws: WebSocket): void {
     this.ws = ws;
-    ws.onopen = () => {
-      this.send({ t: 'hello', id: this.key, ...this.you, create: this.creating && !this.joined, pv: PROTOCOL });
-    };
+    this.silent = 0;
+    this.said = 0;
+    this.meSaid = '';
+    const hello = (): void => this.send({ t: 'hello', id: this.key, ...this.you, create: this.creating && !this.joined, pv: PROTOCOL });
+    if (ws.readyState === WebSocket.OPEN) hello();
+    else ws.onopen = hello;
     ws.onmessage = (e) => {
-      if (this.ws === ws) this.lastHeard = Date.now();
+      if (this.ws !== ws) return;
+      this.lastHeard = Date.now();
+      this.silent = 0;
+      if (this.spare) {
+        // it was only slow: the one being made beside it is not needed
+        shut(this.spare);
+        this.spare = null;
+        this.lostAt = 0;
+        this.hooks.status('open');
+      }
       const m = parseMsg<ServerMsg>(e.data);
-      if (m && this.ws === ws) this.take(m);
+      if (m) this.take(m);
     };
     ws.onclose = () => {
       if (this.ws === ws) this.dropped();
     };
   }
 
+  /** Tried for long enough? Then the room is lost for this page. (Time out of view does not count: `wake`.) */
+  private tooLong(): boolean {
+    if (!this.lostAt) this.lostAt = Date.now();
+    if (document.hidden || Date.now() - this.lostAt <= RETRY_FOR_MS) return false;
+    this.joined = false;
+    shut(this.ws);
+    this.ws = null;
+    this.stop();
+    this.hooks.error('The connection to the room was lost.', true);
+    return true;
+  }
+
   /** The connection closed without our asking: try again for a while. */
   private dropped(): void {
     this.ws = null;
     clearInterval(this.pinger);
+    this.pinger = 0;
     if (this.leaving) return;
     if (!this.joined) {
       this.hooks.error('Could not reach the server. Check your connection and try again.', true);
       return;
     }
-    if (!this.lostAt) this.lostAt = Date.now();
-    if (!document.hidden && Date.now() - this.lostAt > RETRY_FOR_MS) {
-      this.joined = false;
-      this.hooks.error('The connection to the room was lost.', true);
-      return;
-    }
+    if (this.tooLong()) return;
     this.hooks.status('lost');
     clearTimeout(this.retry);
+    if (this.spare) {
+      // another is on its way already
+      const next = this.spare;
+      this.spare = null;
+      this.use(next);
+      return;
+    }
     this.retry = window.setTimeout(() => this.open(), Math.min(4000, 500 + (Date.now() - this.lostAt) / 4));
   }
 
   /**
+   * The connection looks open but nothing comes from it: make another beside it. Whichever speaks first is kept: the
+   * old one, if it was only slow; or the new one once it is open (the server knows this page by its id: it lets the
+   * old one go, and sends the round as it is).
+   */
+  private second(): void {
+    if (this.leaving || !this.joined || !this.ws || this.tooLong()) return;
+    this.hooks.status('lost');
+    shut(this.spare);
+    this.spare = null;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(this.url());
+    } catch {
+      return;
+    }
+    this.spare = ws;
+    ws.onopen = () => {
+      if (this.spare !== ws) return;
+      const old = this.ws;
+      this.spare = null;
+      this.use(ws);
+      shut(old); // (after its hello, so the room never sees this page gone)
+    };
+    ws.onclose = () => {
+      if (this.spare === ws) this.spare = null;
+    };
+    // (and again, for as long as there is no word from either)
+    clearTimeout(this.probe);
+    this.probeBy = Date.now() + AGAIN_MS;
+    this.probe = window.setTimeout(() => {
+      this.probe = 0;
+      if (this.lostAt) this.second();
+    }, AGAIN_MS);
+  }
+
+  /** Is the server there? A ping, and if it says nothing at all within `ms` (or sooner, if it was asked before), a second connection. */
+  private ask(ms: number): void {
+    const ws = this.ws;
+    const asked = Date.now();
+    this.send({ t: 'ping', c: performance.now() });
+    if (this.probe && this.probeBy <= asked + ms) return;
+    clearTimeout(this.probe);
+    this.probeBy = asked + ms;
+    this.probe = window.setTimeout(() => {
+      this.probe = 0;
+      if (this.ws === ws && this.lastHeard < asked) this.second();
+    }, ms);
+  }
+
+  /** Once a frame in a round: a server that has gone silent (SILENT_MS). */
+  private listen(now: number): void {
+    const dt = Math.max(0, Math.min(SILENT_STEP, now - this.frameAt));
+    this.frameAt = now;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return; // (being made again as it is)
+    this.silent += dt;
+    if (this.silent >= SILENT_MS && !this.lostAt) this.second();
+  }
+
+  /**
    * The game is back in view (another app, a call, the screen locked: a phone closes the connection, or leaves
-   * one that looks open but is dead). Try again at once, with the time away not counted; and an open-looking
-   * connection is asked for a sign of life, and dropped and made again if none comes. Your place in the room is
-   * kept on the server meanwhile (room.ts, AWAY_MS).
+   * one that looks open but is dead), or the phone is back on a network. Try again at once, with the time away not
+   * counted; and an open-looking connection is asked for a sign of life, and another made if none comes. Your place
+   * in the room is kept on the server meanwhile (room.ts, AWAY_MS).
    */
   wake(): void {
     if (this.leaving || !this.joined) return;
     if (this.lostAt) this.lostAt = Date.now();
     const ws = this.ws;
     if (!ws || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
-      if (ws) ws.onclose = null;
-      this.ws = null;
+      shut(ws);
+      shut(this.spare);
+      this.ws = this.spare = null;
       clearTimeout(this.retry);
       this.open();
       return;
     }
-    if (ws.readyState !== WebSocket.OPEN) return; // (already connecting)
-    const asked = Date.now();
-    this.send({ t: 'ping', c: performance.now() });
-    clearTimeout(this.probe);
-    this.probe = window.setTimeout(() => {
-      if (this.ws !== ws || this.lastHeard >= asked) return;
-      ws.onclose = null;
-      try {
-        ws.close();
-      } catch {
-        /* already gone */
-      }
-      this.dropped();
-    }, PROBE_MS);
+    if (ws.readyState === WebSocket.OPEN) this.ask(PROBE_MS); // (otherwise it is being made already)
   }
 
   private take(m: ServerMsg): void {
     switch (m.t) {
       case 'room': {
-        const first = !this.joined;
+        const back = !this.joined || !!this.lostAt;
         this.joined = true;
         this.lostAt = 0;
         this.code = m.code;
@@ -229,14 +365,21 @@ export class Online {
         this.members = m.members;
         this.setup = m.setup;
         this.playing = m.playing;
-        if (!m.playing) this.endRound();
-        if (first) {
-          clearInterval(this.pinger);
-          this.pinger = window.setInterval(() => this.send({ t: 'ping', c: performance.now() }), PING_MS);
+        const mine = m.members.find((x) => x.id === m.you);
+        // (the match over, or, this page having been away, over and another begun without it)
+        if (!m.playing || !mine?.playing) this.endRound();
+        // (it does not have you as your last `me` said, or not yet: the next one is sent whatever it says)
+        if (mine && this.meSaid !== meText(mine.colorId, mine.ready, mine.dance, mine.name)) this.meSaid = '';
+        // (each time a connection is made: it stopped with the last one, and a room joined again was left without
+        // it until 29 December 2026)
+        if (!this.pinger) {
+          this.pinger = window.setInterval(() => {
+            if (!this.lostAt) this.ask(PONG_MS);
+          }, PING_MS);
           this.send({ t: 'ping', c: performance.now() });
         }
-        this.hooks.status('open');
-        this.hooks.room(m);
+        if (back) this.hooks.status('open'); // (not on every change: it takes the line at the top away)
+        this.hooks.room(m, !!this.nextSetup || (m.n ?? 0) < this.said);
         return;
       }
       case 'round':
@@ -252,6 +395,9 @@ export class Online {
       case 'ticks':
         // (while the whole world is on its way, ticks that came before it are of no use)
         if (this.pred && !this.syncing && !this.pred.ticks(m)) this.askSync();
+        return;
+      case 'soon':
+        if (!this.syncing) this.pred?.soon(m);
         return;
       case 'pong': {
         this.trips.push(performance.now() - m.c);
@@ -278,7 +424,7 @@ export class Online {
         if (m.fatal) {
           this.leaving = true;
           this.ws = null;
-          clearInterval(this.pinger);
+          this.stop();
         }
         this.hooks.error(m.why, !!m.fatal);
         return;
@@ -300,6 +446,7 @@ export class Online {
       },
       Math.max(0, seats.findIndex((s) => s.member === this.me)),
       epoch,
+      seats.map((s) => s.member !== null),
     );
     // a quick few pings, so the picture's clock is set before the round's first tick
     this.quick = FIRST_PINGS;
@@ -321,13 +468,34 @@ export class Online {
   }
 
   send(msg: ClientMsg): void {
+    // (Start, say, comes after the last change to the match; hello is always the first thing said on a connection)
+    if (msg.t !== 'in' && msg.t !== 'ping' && msg.t !== 'hello') this.sendSetup();
     if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
-  /** Your robot, Ready, dance and name in the lobby. Also what hello says next time. */
+  /** Your robot, Ready, dance and name in the lobby, if they have changed. Also what hello says next time. */
   meChanged(colorId: string, ready: boolean, dance: DanceId, name: string): void {
     this.you = { name, colorId, dance };
-    this.send({ t: 'me', colorId, ready, dance, name });
+    const text = meText(colorId, ready, dance, name);
+    if (text === this.meSaid) return;
+    this.meSaid = text;
+    this.send({ t: 'me', colorId, ready, dance, name, n: ++this.said });
+  }
+
+  /** The host has changed the match: sent at once, or, changing it all the time (a slider), every SETUP_GAP_MS and at the end. */
+  setupChanged(setup: MatchSetup): void {
+    this.nextSetup = setup;
+    if (this.setupTimer) return;
+    this.sendSetup();
+    this.setupTimer = window.setTimeout(() => {
+      this.setupTimer = 0;
+      if (this.nextSetup) this.setupChanged(this.nextSetup);
+    }, SETUP_GAP_MS);
+  }
+  private sendSetup(): void {
+    const setup = this.nextSetup;
+    this.nextSetup = null;
+    if (setup) this.send({ t: 'setup', setup, n: ++this.said });
   }
 
   /**
@@ -335,6 +503,7 @@ export class Online {
    * presses, keeps the clock's pings going, and moves the picture on to now.
    */
   frame(now: number, v: number): void {
+    this.listen(now);
     if (!this.pred || this.syncing) return;
     if (now >= this.pingAt) {
       this.pingAt = now + (this.quick-- > 0 ? FIRST_PING_MS : ROUND_PING_MS);
@@ -370,12 +539,22 @@ export class Online {
   /** Leave the room for good. */
   leave(): void {
     this.leaving = true;
-    clearInterval(this.pinger);
-    clearTimeout(this.retry);
-    clearTimeout(this.probe);
+    this.stop();
     this.send({ t: 'bye' });
     const ws = this.ws;
     this.ws = null;
     setTimeout(() => ws?.close(), 100);
+  }
+  /** No more pings, tries or second connections. */
+  private stop(): void {
+    clearInterval(this.pinger);
+    clearTimeout(this.retry);
+    clearTimeout(this.probe);
+    clearTimeout(this.giveUp);
+    clearTimeout(this.setupTimer);
+    this.nextSetup = null;
+    this.pinger = this.probe = this.setupTimer = 0;
+    shut(this.spare);
+    this.spare = null;
   }
 }

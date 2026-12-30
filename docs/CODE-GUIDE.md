@@ -232,7 +232,8 @@ Everything that ties the game to the page:
 - the fixed-rate loop (`frame`, `tick`): a tick a frame, evenly, whatever the wobble in a phone's frame times (`STEP_SLACK`, `STEP_LOCK`)
 - staying sharp: `density`, `screenDensity` and `watchZoom` (the page's zoom counts), `keepSharp` every frame, and `checkSharp`, which measures the arena on the screen twice a second, puts it right and says what it found (shown in Settings › Graphics)
 - the arena as one picture (`ground`: floor, blocks, shadows and breakable blocks, made again only when a block breaks or lands)
-- sizing the arena and controls to the screen (`layout`)
+- sizing the arena and controls to the screen (`layout`; `tileFor` is how big a tile is)
+- making the coming round's pictures while the lobby is left alone (`getReady`)
 - the round timer at the top (`drawTimer`)
 - the title screen, where the game opens: showing it (`showTitle`), drawing it each frame instead of the arena (`renderTitle`, with the picture from `title.ts`), and leaving it for the lobby (`leaveTitle`, from Local; Online opens `#onlineSheet`, see Online play above). The lobby's back button goes back to it
 - the lobby's host (`lobbyHost`, handed to `createLobby` in `lobby.ts`) and opening it (`showLobby`): it holds `setup` and `myColor`, and saves them
@@ -254,13 +255,13 @@ It holds no game rules.
 
 - `net.ts` (pure, shared by page and server): the messages each way, a player's input in five bits (and the plane's steering, `IN_AIM`) and a tick's inputs as one character each (two for a player steering a plane), presses waiting for their tick (`InputQueue`, `takeInput`: the server and the page take presses in with the same lines), the world checksum (`worldHash`), the whole world as plain data (`encodeWorld`, `decodeWorld`), room codes and names.
 - `room.ts` (the server's decisions, with no network or clock of its own, so `tests/room.test.ts` plays rooms through): joining by code, robots staying different, the host's setup and buttons, starting a match (people in joining order, then CPU players: `seats`), stepping the round to the time (`advance`), counting wins, dropped connections and a host handing on (`housekeep`).
-- `worker.ts`: the Cloudflare side. Requests for `/api/room/CODE` go to that code's Durable Object (`RoomDO`), which holds a `Room`, turns WebSocket messages into calls on it, and runs two clocks: the round's (every 16 ms while one is played) and a tidying one (every 4 s). Everything else is the game page (`env.ASSETS`).
+- `worker.ts`: the Cloudflare side. Requests for `/api/room/CODE` go to that code's Durable Object (`RoomDO`), which holds a `Room`, turns WebSocket messages into calls on it, and runs two clocks: the round's (a timer set for the moment the next tick is due, `schedule`) and a tidying one (every 4 s). Everything else is the game page (`env.ASSETS`).
 - `worker.ts` also holds `Friends`, notifications: one Durable Object for the whole game that keeps the phones that turned them on (`/api/push/key`, `/subscribe`, `/unsubscribe`), and sends "Cody wants to play" when a host taps the bell in the lobby (the `invite` message, through the room), answering with how it went (`BellAnswer`, shown in a bubble under the bell by `bellSay` in `main.ts`). Sign-ups only for real push services (`PUSH_HOSTS`); a room once a minute, 30 an hour, the newest 45 phones; a phone that is gone is dropped. Its signing key is made on its first use and kept on its own disk, so no secret has to be set up anywhere. `tests/friends.test.ts` plays it through with made-up phones.
 - `push.ts`: what sending a notification needs, with only the standard Web Crypto: the signed VAPID token (RFC 8292) and the message locked for one phone (RFC 8291, aes128gcm). `tests/push.test.ts` opens a message the way a phone does.
 - `app.ts` (the page): whether it is the home-screen app, which steps fit this device (`howToAdd`), the browser's own Install offer, and notifications on and off (`pushState`, `pushOn`, `pushOff`).
-- `sw.js` (plain JavaScript, copied to `dist/` by `build.mjs` with the build's version in it): the service worker. It keeps a copy of the page, icons and font, so the game opens and plays Local with no connection (the page itself is network first, so a new version shows at once when online); and it shows notifications and opens the room when one is tapped.
-- `online.ts`: the page's connection (`Online`): making or joining, trying again after a drop, pings, and asking for the whole world when a checksum differs. It hands a round to a `Predictor`.
-- `predict.ts` (pure: the time is handed in, so `tests/predict.test.ts` runs it against a room over made-up connections): the round on the page. `ticks` steps the server's world as its inputs arrive and keeps a short history of where everyone was. `frame`, once a frame, sends a press when what you hold changes (marked with the picture's next tick), moves the clock (`pong`, `slew`), copies the server's world and plays it on to now with your presses (`rebuild`, `stepOn`), and makes the world to draw (`view`): that picture, with the other robots from the history a few ticks back. `heard` stops a sound made early from being made again. The header of the file explains each part.
+- `sw.js` (plain JavaScript, copied to `dist/` by `build.mjs` with the build's version in it): the service worker. It keeps a copy of the page, icons and font, so the game opens and plays Local with no connection (the page itself is network first, so a new version shows at once when online; one that comes too late to be shown is saved for next time); and it shows notifications and opens the room when one is tapped.
+- `online.ts`: the page's connection (`Online`): making or joining, trying again after a drop, making a second connection beside one that has gone silent (`listen`, `second`), pings, sending your changes in the lobby (only when changed, and a dragged slider's a few times a second: `meChanged`, `setupChanged`), and asking for the whole world when a checksum differs. It hands a round to a `Predictor`. `tests/online.test.ts` plays it against a real `Room` with the browser's pieces made up.
+- `predict.ts` (pure: the time is handed in, so `tests/predict.test.ts` runs it against a room over made-up connections): the round on the page. `ticks` steps the server's world as its inputs arrive and keeps a short history of where everyone was. `frame`, once a frame, sends a press when what you hold changes (marked with the picture's next tick), moves the clock (`pong`, `slew`), copies the server's world and plays it on to now with your presses (`rebuild`, `stepOn`), and makes the world to draw (`view`): that picture, with the other robots a few ticks back (`other`): from the history, or, for the people in the round, on the next ticks their presses are already known for (`soon`). `heard` stops a sound made early from being made again. The header of the file explains each part.
 - In `main.ts`: `joinOnline`, `onRoom` (the room's people become the lobby's `guests`, with `remote` set), `onRound` (a round or a whole world from the server), `leaveOnline`; `net`, `seats` and `meIdx` (your place: player 0 is you only on this screen), `couch()`, `human()`, `nameOf()`; `advance()` is the half of a tick that does not read input (online it steps the server's world, from the connection, not from the frame loop); `shownWorld()` is the world that is drawn; `soundOf()` plays an event's sound; `announce()` writes the result.
 - In `lobby.ts`: `host.online()` says whether you are in a room and whether you host; the Match page and the CPU players are then read-only for the others (`canEdit`).
 
@@ -314,13 +315,15 @@ Uses esbuild to bundle `src/audioWorker.ts` as text inside `src/main.ts`, pastes
 | `tests/audio.test.ts` | All 30 sound IDs, repeatable synthesis, distinct attacks, levels, mono compatibility, memory use and the blast fade |
 | `tests/rules.test.ts` | The arena, walking and stopping, which way the robot looks, bombs and blasts, power-ups, chain reactions, kicking, lifting and throwing, winning, turning at openings, repeatability from a seed, and 45,000 ticks of random play that must never leave a robot inside a block or jittering |
 | `tests/swipe.test.ts` | The pad: when a stroke starts, wiggles, drift and bounce-back ignored, turns and reverses mid-swipe, leaning swipes read correctly from every starting direction, the stroke reports, a separate aim per direction, the three steps of Movement sensitivity |
-| `tests/room.test.ts` | Online rooms: codes, joining and refusing, robots kept different, only the host setting up and starting, a match played through with every page's world checked against the server's, a quick tap of A not lost, a dropped page coming back mid-round, only the host moving on or restarting, a host handing on |
-| `tests/predict.test.ts` | How an online round feels on a page, over made-up connections from wired to bad, at 60 and 120 frames a second: your robot moving on the frame of the press and walking evenly, the other robot walking evenly, the page's world staying the server's, a press that arrives late being put right, sounds made once, carrying on after the whole world is sent again |
+| `tests/room.test.ts` | Online rooms: codes, joining and refusing, robots kept different, only the host setting up and starting, a match played through with every page's world checked against the server's, a quick tap of A not lost, a dropped page coming back mid-round, only the host moving on or restarting, a host handing on, presses passed on at once, each page told which of its changes an answer has taken in |
+| `tests/predict.test.ts` | How an online round feels on a page, over made-up connections from wired to bad, at 60 and 120 frames a second: your robot moving on the frame of the press and walking evenly, the other robot walking evenly, the page's world staying the server's, a press that arrives late being put right, sounds made once, carrying on after the whole world is sent again, how soon a friend's press is seen |
+| `tests/online.test.ts` | The page's connection, against a real `Room` with the browser's pieces and the clock made up: closed, silent, only slow, no network for minutes, out of view and back, never answered, left; answers that cross your changes on the way, a dragged slider, a match gone on without you |
+| `tests/rounds.test.ts` | Whole rounds on every map between two people and CPU players, over poor connections: every robot drawn where the server had it on that tick, none leaping, every sound heard once |
 | `tests/bot.test.ts` | The CPU players: the danger map and chain reactions, slow levels noticing bombs late, that thinking never changes the world, no bomb without a way out, every level surviving two minutes in a full arena, every level finding and beating a player who stands still, and repeatability |
 
 To add a check, copy a block in the nearest file and change what it sets up and what it asserts.
 
-There are no automatic browser tests. The game has been checked in a phone-sized browser window by hand and with the script in `tools/`, and play-tested on a real phone.
+The browser itself is checked with the scripts in `tools/` (they need Python and Chrome, so `npm test` does not run them), and the game is play-tested on a real phone.
 
 ## Keeping it smooth
 
@@ -354,6 +357,19 @@ bugs). What was measured, and what to keep to:
   frame. If the owner reports a stutter, ask for a screenshot of that line first: it tells a slow phone or a
   busy moment from the game's own work.
 
+A second pass (29 December 2026, the owner's ask: smoother and faster, with nothing about how it plays changed):
+
+- **The first second of a match** was the one part that stuttered: some 300 pictures of eight robots walking were made
+  while it ran. They are now made in the lobby while nobody is touching anything (`getReady` in main.ts, `warmRound` in
+  render.ts, `warmAt` in robot.ts), for the robots, the arena and the screen as they are then: 10 pictures are left to
+  make in the first second, in place of 310. On a processor slowed four times, four robots, 66 frames in the first 1.3 s
+  in place of 22. `tileFor` works out how big a tile will be, for `layout` and for this, so the two cannot differ.
+- **Fire**: the shapes of the flames are worked out once and coloured for each robot (`heatOf`), not worked out again
+  for each: the same pictures to the last bit, three times as quick. It is part of the page's opening.
+- **The lobby redrawing itself** (every step of a slider, every change in a room): the cards are made again only while
+  they are on the screen, and measured all together before any is drawn. The Match page takes under half as long.
+- **Checked for growth**: 45 matches in a row over every map and size hold the same memory at the end as after 15.
+
 How it was measured, to do it again: a profiling build with names kept, a match of eight Hard CPU players in a
 phone-sized headless Chrome (density 3, CPU slowed 4×), frame times and a CPU profile per map; Chrome's
 allocation sampler for garbage; the same scene drawn by the old and new code and compared pixel by pixel; and
@@ -366,6 +382,7 @@ costs work but not a phone's graphics chip: the Smoothness line is for that.
 - [`experiments/`](../experiments/README.md) holds simulations used to decide how the controls should work, and the script that plays CPU players against each other. They are not part of the game and nothing depends on them.
 - `tools/screenshots.py` retakes the pictures in `docs/screenshots/`. It needs Python and a Chrome browser, and is optional.
 - `tools/online-feel.py` measures how online play feels: two browsers play each other through a slow, uneven connection, and it reports how long a press takes to show and how evenly the robots walk (`docs/ONLINE.md` has the numbers).
+- `tools/online-check.py` walks through online play's awkward moments in two or three real browser windows (the next round starting under a win animation, a connection dropping while the round, the match or the host moves on, a link to another room, a dragged slider) and says what each page was left showing (`docs/ONLINE.md` › The awkward moments).
 - `tools/portraits.py` saves large pictures of the robots as PNG files with transparent backgrounds, for title screens and other artwork: the robot exactly as the game draws it (`tools/portrait.ts` calls `drawRobot`), at a size where the soft finish shows, from the front or with `--view back`, `right` or `left`. Not part of the game.
 
 ## Where new features will go

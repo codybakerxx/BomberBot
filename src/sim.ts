@@ -349,10 +349,11 @@ export interface Item {
  * they list events here and main.ts turns them into sound effects.
  */
 export type GameEvent =
-  | { type: 'place' }
-  | { type: 'kick' }
-  | { type: 'lift' }
-  | { type: 'throw' }
+  /** (`player`: who did it) */
+  | { type: 'place'; player: number }
+  | { type: 'kick'; player: number }
+  | { type: 'lift'; player: number }
+  | { type: 'throw'; player: number }
   | { type: 'land' }
   /** on ice, a sliding bomb bounced back off what stopped it */
   | { type: 'bounce' }
@@ -1776,6 +1777,15 @@ function fallBlocks(world: World): void {
       } else if (px === cx && py === cy) {
         knockOut(world, p, 'block', -1);
         under.push(p);
+        // (a bomb it was carrying is crushed with it, like one on the floor there: it was left inside the solid block,
+        // and went off from in there, until 29 December 2026)
+        const held = world.bombs.findIndex((b) => b.state === 'held' && b.heldBy === p.id);
+        if (held >= 0) {
+          const o = world.players[world.bombs[held].owner];
+          if (o) o.activeBombs = Math.max(0, o.activeBombs - 1);
+          world.bombs.splice(held, 1);
+          p.carrying = 0;
+        }
       } else if (Math.abs(p.x - cx) < 1 && Math.abs(p.y - cy) < 1) {
         if (px !== cx) p.x = px;
         if (py !== cy) p.y = py;
@@ -1986,7 +1996,7 @@ function movePlayer(world: World, p: Player, dir: Dir): void {
           b.slide = dir;
           b.speed = KICK_SPEED;
           kicked = true;
-          world.events.push({ type: 'kick' });
+          world.events.push({ type: 'kick', player: p.id });
         }
       }
       // cannot turn here yet: keep running until the next opening
@@ -2147,7 +2157,7 @@ function placeBomb(world: World, p: Player): void {
     flyT: 0,
   });
   p.activeBombs++;
-  world.events.push({ type: 'place' });
+  world.events.push({ type: 'place', player: p.id });
 }
 
 /**
@@ -2173,7 +2183,7 @@ function useAction(world: World, p: Player): void {
     b.flyDist = THROW_TILES;
     b.flyT = 0;
     p.throwWait = THROW_GAP_TICKS;
-    world.events.push({ type: 'throw' });
+    world.events.push({ type: 'throw', player: p.id });
     return;
   }
   // holding a trip wire, between two solid blocks: string it across (anywhere else B does what it always does)
@@ -2206,7 +2216,7 @@ function useAction(world: World, p: Player): void {
       b.fuse = CARRY_FUSE_TICKS;
     }
     p.carrying = b.id;
-    world.events.push({ type: 'lift' });
+    world.events.push({ type: 'lift', player: p.id });
     return;
   }
 }
@@ -2677,7 +2687,7 @@ function placeFake(world: World, d: Decoy): void {
     flyDist: 0,
     flyT: 0,
   });
-  world.events.push({ type: 'place' }); // (heard just like a real one)
+  world.events.push({ type: 'place', player: d.id }); // (heard just like a real one)
 }
 
 /** A decoy's bomb on this tile. */
@@ -3542,7 +3552,7 @@ function angelStep(world: World, p: Player, inp: PlayerInput | undefined): void 
         flyT: 0,
       });
       p.activeBombs++;
-      world.events.push({ type: 'throw' });
+      world.events.push({ type: 'throw', player: p.id });
     }
     p.angelHeld = 0;
   }

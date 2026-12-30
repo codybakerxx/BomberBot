@@ -4,7 +4,7 @@
  * but they can measure what a player would see:
  *
  * - your own robot starts to move on the frame you press, and walks at an even pace, whatever the connection;
- * - the other robot walks evenly too, however unevenly the server's ticks arrive;
+ * - the other robot walks evenly too, however unevenly the server's ticks arrive, and is seen soon after its press;
  * - the page's copy of the server's world never differs from the server's;
  * - a press that reaches the server late is put right; sounds are made once, yours at once.
  * Run with: npm test
@@ -51,6 +51,8 @@ class Page {
   up: Link;
   down: Link;
   conn: Conn = { send: (t) => this.down.send(t), close: () => {} };
+  /** times another robot was drawn blinking (safe from blasts) though the server has it nothing of the kind */
+  blinks = 0;
   /** done to the round's world as it is made, on the server and on each page alike */
   prepare: (w: World) => void = () => {};
   constructor(
@@ -90,10 +92,12 @@ class Page {
           },
           this.seat,
           m.ep,
+          m.seats.map((s) => s.member !== null),
         );
         this.quick = 5;
         this.pingAt = 0;
       } else if (m.t === 'ticks') assert.ok(this.pred!.ticks(m), `${this.key}: the page's world is the server's`);
+      else if (m.t === 'soon') this.pred?.soon(m);
       else if (m.t === 'pong' && m.d !== undefined) this.pred?.pong(m.c, m.d);
     }
   }
@@ -104,6 +108,7 @@ class Page {
       this.say({ t: 'ping', c: now });
     }
     this.pred.frame(now, v);
+    for (const p of this.pred.view().players) if (p.id !== this.seat && p.safeTicks > 0 && !this.world!.players[p.id].safeTicks) this.blinks++;
   }
 }
 
@@ -177,6 +182,11 @@ function play(seed: number, link: [number, number, number], hostFrameMs: number,
     seen = [];
   };
 
+  // how long after the friend's press the host sees the friend set off that way
+  const seenAfter: number[] = [];
+  let setOff: { at: number; way: number } | null = null;
+  let lastF = 0;
+
   let hostFrame = 0;
   let friendFrame = 0;
   let serverAt = 0;
@@ -192,7 +202,10 @@ function play(seed: number, link: [number, number, number], hostFrameMs: number,
     friend.pump();
     if (now >= friendFrame) {
       friendFrame += friend.frameMs;
-      friend.frame(thumb(now - 900 - 250, UP, DOWN)); // (the friend starts in the bottom right corner)
+      const v = thumb(now - 900 - 250, UP, DOWN); // (the friend starts in the bottom right corner)
+      if (v !== lastF) setOff = v ? { at: now, way: v === UP ? -1 : 1 } : null;
+      lastF = v;
+      friend.frame(v);
     }
     if (now >= hostFrame) {
       hostFrame += host.frameMs;
@@ -230,6 +243,10 @@ function play(seed: number, link: [number, number, number], hostFrameMs: number,
       }
       // the friend's robot on the host's screen
       const y = host.pred.view().players[1].y;
+      if (setOff && (y - lastY) * setOff.way > 1e-9) {
+        seenAfter.push(now - setOff.at);
+        setOff = null;
+      }
       if (!Number.isNaN(lastY)) {
         if (y !== lastY) {
           still = 0;
@@ -240,7 +257,8 @@ function play(seed: number, link: [number, number, number], hostFrameMs: number,
     }
   }
   judge();
-  return { room, host, friend, own, other, pressDelay, presses, decoyFrames, decoyOff };
+  seenAfter.sort((a, b) => a - b);
+  return { room, host, friend, own, other, pressDelay, presses, decoyFrames, decoyOff, seenAfter: seenAfter[seenAfter.length >> 1] };
 }
 
 // ---------------------------------------------------------------- another player's decoys
@@ -256,10 +274,11 @@ function play(seed: number, link: [number, number, number], hostFrameMs: number,
 // ---------------------------------------------------------------- a good connection, a poor one, a bad one
 
 for (const [name, link, frameMs, limits] of [
-  ['a wired connection', [4, 2, 0], 1000 / 60, { own: 1.6, other: 1.6, late: 0 }],
-  ['a phone on a good connection, 120 frames a second', [22, 12, 0.01], 1000 / 120, { own: 1.6, other: 2.6, late: 3 }],
-  ['a phone on a poor connection', [45, 35, 0.02], 1000 / 60, { own: 2.1, other: 4.1, late: 6 }],
-  ['a bad connection', [90, 60, 0.03], 1000 / 60, { own: 2.6, other: 5.1, late: 10 }],
+  // (`seen`: ms from the friend's press to the host seeing it. 50, 167, 234 and 384 before presses were passed on at once)
+  ['a wired connection', [4, 2, 0], 1000 / 60, { own: 1.6, other: 1.6, late: 0, seen: 35 }],
+  ['a phone on a good connection, 120 frames a second', [22, 12, 0.01], 1000 / 120, { own: 1.6, other: 2.6, late: 3, seen: 110 }],
+  ['a phone on a poor connection', [45, 35, 0.02], 1000 / 60, { own: 2.1, other: 4.1, late: 6, seen: 200 }],
+  ['a bad connection', [90, 60, 0.03], 1000 / 60, { own: 2.6, other: 5.1, late: 10, seen: 340 }],
 ] as const) {
   const r = play(11, [...link] as [number, number, number], frameMs, 24);
   const st = r.host.pred!.stats();
@@ -271,6 +290,9 @@ for (const [name, link, frameMs, limits] of [
   assert.ok(r.own.frames > 300 && r.own.worst <= limits.own, `${say}: your robot walks evenly (worst ${r.own.worst.toFixed(2)} ticks off, limit ${limits.own})`);
   // the other robot: an even walk too
   assert.ok(r.other.frames > 300 && r.other.worst <= limits.other, `${say}: the other robot walks evenly (worst ${r.other.worst.toFixed(2)} ticks off, limit ${limits.other})`);
+  // and is seen soon after its press, and never blinking as if it had just come back
+  assert.ok(r.seenAfter <= limits.seen, `${say}: a friend's move is seen soon (${r.seenAfter.toFixed(0)} ms after the press, limit ${limits.seen})`);
+  assert.strictEqual(r.host.blinks + r.friend.blinks, 0, `${say}: a friend never blinks for nothing`);
   // the server's world on each page is the server's
   for (const p of [r.host, r.friend]) {
     const s = p.pred!.stats();
@@ -283,7 +305,7 @@ for (const [name, link, frameMs, limits] of [
   const trip = (2 * link[0] + link[1]) / TICK_MS;
   assert.ok(st.ahead >= trip - 1 && st.ahead <= trip + 2 * (link[1] / TICK_MS) + 9, `${say}: the picture runs ${st.ahead} ticks ahead (the trip is ${trip.toFixed(1)})`);
   console.log(
-    `  ${say}: own robot ${r.pressDelay.toFixed(0)} ms to move, ${r.own.worst.toFixed(2)} ticks off even; other robot ${r.other.worst.toFixed(2)} ticks off even; ${st.corrections} late; picture ${st.ahead} ticks ahead, others ${st.behind} back`,
+    `  ${say}: own robot ${r.pressDelay.toFixed(0)} ms to move, ${r.own.worst.toFixed(2)} ticks off even; other robot ${r.other.worst.toFixed(2)} ticks off even; seen ${r.seenAfter.toFixed(0)} ms after its press; ${st.corrections} late; picture ${st.ahead} ticks ahead, others ${st.behind} back`,
   );
 }
 

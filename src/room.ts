@@ -86,6 +86,8 @@ export interface Member {
   q: InputQueue;
   /** goes up each time `q` starts afresh (a new round, or the whole world sent again); presses say which they are for */
   epoch: number;
+  /** the number (`n`) of the last `me` or `setup` of theirs taken in, said back with the room */
+  heard: number;
 }
 
 /** A press can be for a tick at most this far ahead (two seconds), and this many can wait. */
@@ -104,7 +106,7 @@ export class Room {
   seats: Seat[] = [];
   /** the setup the match is played with, fixed when it starts (players and rules change only between matches) */
   private match: MatchSetup | null = null;
-  score: Score = { wins: [], leader: -1, matchWinner: -1, roundNo: 0 };
+  score: Score = { wins: [], leader: -1, matchWinner: -1, roundNo: 0, id: 0 };
   world: World | null = null;
   cfg: WorldConfig | null = null;
   private bots: Bot[] = [];
@@ -196,6 +198,7 @@ export class Room {
       if (m.conn && m.conn !== conn) m.conn.close(4001, 'Connected again');
       m.conn = conn;
       m.awaySince = -1;
+      m.heard = 0; // (it counts afresh on each connection)
       this.welcome(m);
       this.sendRoom();
       return m;
@@ -216,6 +219,7 @@ export class Room {
       playing: false,
       q: newQueue(),
       epoch: 0,
+      heard: 0,
     };
     if (msg.create) {
       // a new room: three Normal CPU players to start with, as in a new local lobby; the host can change them
@@ -311,6 +315,7 @@ export class Room {
   // ------------------------------------------------------------ messages
 
   message(m: Member, msg: ClientMsg, now: number): void {
+    if (!this.members.includes(m)) return; // (someone who has left: it was still on its way)
     const isHost = m.id === this.hostId;
     switch (msg.t) {
       case 'in': {
@@ -323,11 +328,15 @@ export class Room {
         // for the tick it names: not before the press ahead of it, and not far in the future. One for a tick
         // that has gone by is taken in on the next (takeInput).
         const k = Math.max(last ? last.k : 0, Math.min(Math.floor(msg.k), w.tick + MAX_STAMP_AHEAD));
-        q.pending.push({ k, v: msg.v & IN_ALL, n: Math.floor(msg.n) });
+        const press = { k, v: msg.v & IN_ALL, n: Math.floor(msg.n) };
+        q.pending.push(press);
+        // and on to everyone else playing at once, ahead of its tick, so they can draw it that much sooner
+        this.broadcast({ t: 'soon', s: this.seats.findIndex((x) => x.member === m.id), ...press }, m);
         return;
       }
       case 'me': {
-        if (this.playing && m.playing) return; // robots are fixed for the match
+        heardFrom(m, msg.n);
+        if (this.playing && m.playing) return this.sendRoomTo(m); // robots are fixed for the match
         const want = typeof msg.colorId === 'string' && COLOR_IDS.includes(msg.colorId) ? msg.colorId : m.colorId;
         if (this.members.some((x) => x !== m && x.colorId === want)) {
           // someone else took it first: this page is told how things are
@@ -343,7 +352,8 @@ export class Room {
         return;
       }
       case 'setup': {
-        if (!isHost || this.playing) return;
+        heardFrom(m, msg.n);
+        if (!isHost || this.playing) return this.sendRoomTo(m); // (not theirs to change, or not now: told how things are)
         const s = readSetup(msg.setup, m.colorId, COLOR_IDS);
         // the CPU players read again here: readSetup knows only one person's robot, and puts in three CPU
         // players when there are none, which online (people to play against) is allowed
@@ -452,7 +462,7 @@ export class Room {
    * each CPU player's emote and level picked afresh. The seats say what each got, so every page knows.
    */
   private newScore(again: boolean): void {
-    this.score = { wins: this.seats.map(() => 0), leader: -1, matchWinner: -1, roundNo: 0 };
+    this.score = { wins: this.seats.map(() => 0), leader: -1, matchWinner: -1, roundNo: 0, id: this.score.id };
     const match = this.match;
     if (!match) return;
     // Random mode: a new match from the round (Rematch, Restart) gets new rules, the room's setup too, so the
@@ -487,6 +497,7 @@ export class Room {
     this.overTick = -1;
     this.counted = false;
     this.score.roundNo++;
+    this.score.id++;
     this.lastAcks = '';
     for (const m of this.members) {
       this.freshInput(m);
@@ -500,9 +511,14 @@ export class Room {
     m.epoch++;
   }
 
+  /** While `busy()`: the time the next tick is due, when `advance` is next to be called. */
+  nextAt(): number {
+    return this.world ? this.startAt + this.world.tick * TICK_MS : Infinity;
+  }
+
   /**
-   * Step the round up to the time `now`, and send everyone the inputs of each tick stepped. Called often
-   * (about 60 times a second) while `busy()`.
+   * Step the round up to the time `now`, and send everyone the inputs of each tick stepped. Called as each tick
+   * comes due (`nextAt`) while `busy()`.
    */
   advance(now: number): void {
     const w = this.world;
@@ -561,7 +577,7 @@ export class Room {
     return { id: m.id, name: m.name, colorId: m.colorId, ready: m.ready, dance: m.dance, on: !!m.conn, playing: m.playing };
   }
   private sendRoomTo(m: Member): void {
-    send(m.conn, { t: 'room', code: this.code, you: m.id, host: this.hostId, members: this.members.map((x) => this.info(x)), setup: this.setup, playing: this.playing });
+    send(m.conn, { t: 'room', code: this.code, you: m.id, host: this.hostId, members: this.members.map((x) => this.info(x)), setup: this.setup, playing: this.playing, n: m.heard });
   }
   private sendRoom(): void {
     for (const m of this.members) this.sendRoomTo(m);
@@ -572,11 +588,17 @@ export class Room {
     this.lastAcks = '';
     send(m.conn, { t: 'snap', world: encodeWorld(this.world), seats: this.seats, score: this.score, ep: m.epoch });
   }
-  private broadcast(msg: ServerMsg): void {
+  private broadcast(msg: ServerMsg, except?: Member): void {
     const text = JSON.stringify(msg);
-    // a round's ticks go to those playing in it; someone waiting for the next match does not need them
-    for (const m of this.members) if (m.conn && (m.playing || msg.t !== 'ticks')) m.conn.send(text);
+    // a round's ticks and presses go to those playing in it; someone waiting for the next match does not need them
+    const round = msg.t === 'ticks' || msg.t === 'soon';
+    for (const m of this.members) if (m !== except && m.conn && (m.playing || !round)) m.conn.send(text);
   }
+}
+
+/** A `me` or `setup` of theirs has been taken in: its number is said back with the room (net.ts). */
+function heardFrom(m: Member, n: number | undefined): void {
+  if (typeof n === 'number' && Number.isFinite(n)) m.heard = n;
 }
 
 function send(conn: Conn | null, msg: ServerMsg): void {

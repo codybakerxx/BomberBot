@@ -12,7 +12,7 @@ import { drawItemIcon, drawItemTile, ITEM_COLOR } from './items';
 export { drawItemIcon, drawItemTile, ITEM_COLOR } from './items';
 import { paintBomb } from './bombArt';
 import { fuseShare, WARNING_TICKS } from './bomb';
-import { drawRobot, warmRobots, CRACK, GHOST_ARMS, ROBOT, type Face, type Pose, type Wanted } from './robot';
+import { drawRobot, warmAt, warmRobots, CRACK, GHOST_ARMS, ROBOT, type Face, type Pose, type Wanted } from './robot';
 import { danceFrame, danceSamples, type DanceId } from './dances';
 import { TEAMS, type MapId } from './setup';
 export { warmRobots } from './robot';
@@ -1299,9 +1299,37 @@ function fbm(x: number, y: number, seed: number): number {
 }
 
 /**
- * One picture: a lick of flame (taller than wide, ragged, hottest low in its middle), or a puff of smoke.
- * `cool`: the colours a flame has as it dies (no white heart, more red).
+ * How hot each point of a fire picture is, 0 or less where there is nothing: a lick of flame (taller than wide,
+ * ragged, hottest low in its middle), or a puff of smoke. The shape is the same in every colour of fire, and is by
+ * far the most work in one, so it is worked out once for all of them.
  */
+const heats = new Map<string, Float64Array>();
+function heatOf(smoke: boolean, seed: number): Float64Array {
+  const key = `${smoke ? 's' : 'f'}${seed}`;
+  let out = heats.get(key);
+  if (out) return out;
+  const n = SPRITE_PX;
+  out = new Float64Array(n * n);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const u = (x / (n - 1)) * 2 - 1; // -1 to 1 across
+      const w = (y / (n - 1)) * 2 - 1; // -1 top to 1 bottom
+      if (smoke) {
+        const r = Math.hypot(u, w) + (fbm(x / 14, y / 14, seed) - 0.5) * 0.7;
+        out[y * n + x] = Math.max(0, 1 - r);
+      } else {
+        // a flame: narrower towards its top, its edge eaten by noise that streams upwards
+        const width = 0.55 + 0.4 * ((w + 1) / 2); // wider at the bottom
+        const r = Math.hypot(u / width, (w - 0.25) / 1.15);
+        const eat = (fbm(x / 11, y / 7 + seed, seed) - 0.5) * 0.9;
+        out[y * n + x] = Math.max(0, 1 - r + eat * (0.4 + 0.6 * (1 - (w + 1) / 2)));
+      }
+    }
+  }
+  heats.set(key, out);
+  return out;
+}
+/** One picture. `cool`: the colours a flame has as it dies (no white heart, more red). */
 function makeSprite(kind: 'hot' | 'cool' | 'smoke', seed: number, stops: Ramp = CLASSIC_RAMP): HTMLCanvasElement {
   const n = SPRITE_PX;
   const c = document.createElement('canvas');
@@ -1309,47 +1337,34 @@ function makeSprite(kind: 'hot' | 'cool' | 'smoke', seed: number, stops: Ramp = 
   const g = c.getContext('2d')!;
   const img = g.createImageData(n, n);
   const d = img.data;
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const u = (x / (n - 1)) * 2 - 1; // -1 to 1 across
-      const w = (y / (n - 1)) * 2 - 1; // -1 top to 1 bottom
-      let heat: number;
-      if (kind === 'smoke') {
-        const r = Math.hypot(u, w) + (fbm(x / 14, y / 14, seed) - 0.5) * 0.7;
-        heat = Math.max(0, 1 - r);
-      } else {
-        // a flame: narrower towards its top, its edge eaten by noise that streams upwards
-        const width = 0.55 + 0.4 * ((w + 1) / 2); // wider at the bottom
-        const r = Math.hypot(u / width, (w - 0.25) / 1.15);
-        const eat = (fbm(x / 11, y / 7 + seed, seed) - 0.5) * 0.9;
-        heat = Math.max(0, 1 - r + eat * (0.4 + 0.6 * (1 - (w + 1) / 2)));
-      }
-      const i = (y * n + x) * 4;
-      if (heat <= 0) continue;
-      let R: number, G: number, B: number, A: number;
-      if (kind === 'smoke') {
-        R = 46;
-        G = 42;
-        B = 40;
-        A = Math.min(1, heat * 1.4) * 0.55;
-      } else {
-        // the colour of fire by its heat: deep red, orange, yellow, white (cooler for a dying flame)
-        const h = kind === 'cool' ? heat * 0.72 : heat;
-        let k = 0;
-        while (k < stops.length - 2 && h > stops[k + 1][0]) k++;
-        const [h0, r0, g0, b0] = stops[k];
-        const [h1, r1, g1, b1] = stops[k + 1];
-        const f = Math.min(1, Math.max(0, (h - h0) / (h1 - h0)));
-        R = r0 + (r1 - r0) * f;
-        G = g0 + (g1 - g0) * f;
-        B = b0 + (b1 - b0) * f;
-        A = Math.min(1, heat * 2.6);
-      }
-      d[i] = R;
-      d[i + 1] = G;
-      d[i + 2] = B;
-      d[i + 3] = A * 255;
+  const heats = heatOf(kind === 'smoke', seed);
+  for (let p = 0; p < heats.length; p++) {
+    const heat = heats[p];
+    if (heat <= 0) continue;
+    let R: number, G: number, B: number, A: number;
+    if (kind === 'smoke') {
+      R = 46;
+      G = 42;
+      B = 40;
+      A = Math.min(1, heat * 1.4) * 0.55;
+    } else {
+      // the colour of fire by its heat: deep red, orange, yellow, white (cooler for a dying flame)
+      const h = kind === 'cool' ? heat * 0.72 : heat;
+      let k = 0;
+      while (k < stops.length - 2 && h > stops[k + 1][0]) k++;
+      const [h0, r0, g0, b0] = stops[k];
+      const [h1, r1, g1, b1] = stops[k + 1];
+      const f = Math.min(1, Math.max(0, (h - h0) / (h1 - h0)));
+      R = r0 + (r1 - r0) * f;
+      G = g0 + (g1 - g0) * f;
+      B = b0 + (b1 - b0) * f;
+      A = Math.min(1, heat * 2.6);
     }
+    const i = p * 4;
+    d[i] = R;
+    d[i + 1] = G;
+    d[i + 2] = B;
+    d[i + 3] = A * 255;
   }
   g.putImageData(img, 0, 0);
   return c;
@@ -2258,9 +2273,7 @@ function drawStatus(ctx: Ctx, p: Player, cx: number, cy: number, T: number): voi
  * frame; it works for at most `ms` thousandths of a second each time.
  */
 export function warmSprites(ctx: Ctx, world: World, T: number, ms = 4, dance: DanceId = 'party'): void {
-  const wanted: Wanted[] = world.players.map((p) => ({ c: colorById(p.colorId), kind: 'walk' as const }));
-  wanted.push({ c: CHARRED, kind: 'burnt' });
-  for (const p of world.players) wanted.push({ c: ghostOf(colorById(p.colorId)), kind: 'ghost' });
+  const wanted = roundOf(world.players.map((p) => p.colorId));
   // zombies: their walk, arms out, in every direction
   for (const p of world.players) if (p.zombie) wanted.push({ c: zombieOf(colorById(p.colorId)), kind: 'dance', moves: ZOMBIE_MOVES });
   // the Zombies mode's horde, from a little before it comes
@@ -2271,6 +2284,28 @@ export function warmSprites(ctx: Ctx, world: World, T: number, ms = 4, dance: Da
     for (const p of world.players) if (p === w || allies(p, w)) wanted.push({ c: colorById(p.colorId), kind: 'dance', moves: danceSamples(dance) });
   }
   warmRobots(ctx, T, wanted, ms);
+}
+
+/** What every round needs of its robots, by their colours: the walk, the burnt robot, the ghosts. */
+function roundOf(colorIds: string[]): Wanted[] {
+  return [
+    ...colorIds.map((id) => ({ c: colorById(id), kind: 'walk' as const })),
+    { c: CHARRED, kind: 'burnt' },
+    ...colorIds.map((id) => ({ c: ghostOf(colorById(id)), kind: 'ghost' as const })),
+  ];
+}
+/**
+ * The same ahead of the round, in the lobby: what a round between these robots will need, drawn at `T` pixels to the
+ * tile, and their fire. There are about three hundred pictures for eight robots, and made as the round began they
+ * cost its first second a frame or more in ten (measured, 29 December 2026). True once there is nothing left to make.
+ */
+export function warmRound(colorIds: string[], T: number, ms = 4): boolean {
+  const t0 = performance.now();
+  for (const id of orangeFire ? ['classic'] : colorIds) {
+    fireSprites(id);
+    if (performance.now() - t0 > ms) return false;
+  }
+  return warmAt(T, roundOf(colorIds), ms);
 }
 
 /** Every picture a zombie walking about needs: standing and each step of the walk, each way, arms out. */

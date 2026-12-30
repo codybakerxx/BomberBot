@@ -40,14 +40,23 @@ The picture's tick is read off a clock (`frame` in `predict.ts`). Frames come on
   host has **Next round** (or **Rematch** and **Lobby** once the match is won). The others see who starts it.
 - **Dropped connections**: the page tries again, with a "Reconnecting…" line at the top, for 5 minutes of the
   game being in view (time in another app does not count: a phone stops the page there). Coming back into view
-  it tries at once, and a connection that looks open but stays silent for 2.5 s is made again (`wake` in
-  online.ts). The robot stands still meanwhile and comes back where it is. Reloading the page goes straight back
+  it tries at once, and a connection that looks open but says nothing within a second of being asked is made again
+  (`wake` in online.ts). The robot stands still meanwhile and comes back where it is. Reloading the page goes straight back
   into the room. A person away keeps their place in the lobby for 10 minutes (`AWAY_MS`; in a match, until it
   ends, and across its end), with a grey dot on their card instead of the green one; a host gone 2 minutes
   (`HOST_AWAY_MS`) hands the room to the next person still in it. While everyone is away the room wakes itself
   every 20 s (`AWAKE_MS`, a Durable Object alarm) so it is still there when they come back. (The owner, 23
   November 2026: leaving the app for a while disconnected you; it was 45 s in the lobby, 12 s for the host, the
   page gave up after a minute counted from the drop, and anyone away when a match ended was let go.)
+- **A connection that goes silent without closing** (29 December 2026, the owner's ask: reconnect faster). A phone
+  going from Wi-Fi to mobile data, or a lift, leaves a connection that looks open and is long dead, and the browser
+  may not find out for a minute or more: the round stood still for all of it. In a round the server is never quiet,
+  so 1.5 s without a word (`SILENT_MS` in online.ts, `listen`) means it is dead. Another connection is made beside it
+  (`second`), and whichever speaks first is kept: the old one if it was only slow, and then nothing is lost; or the new
+  one, and the server sends the round as it is. In two browsers: back in play 1.5 s after the line goes dead, where the
+  version before was still frozen after 15. In the lobby the keepalive ping does the same: no answer in 4 s
+  (`PONG_MS`). (That ping also used to stop for good after the first reconnect.) A new connection the room never
+  answers is given up after 8 s and another made (`CONNECT_MS`).
 - **The plane online** (fixed 23 November 2026): the server masked every input with `IN_ALL`, which was
   2079, not a mask (31 + 32 × 64); it wiped the plane's steering, so a plane could not be steered online.
   `IN_ALL` is now 4095 (`tests/room.test.ts` sends every aim through), `PROTOCOL` 9.
@@ -103,15 +112,30 @@ So the page does not draw it. It draws a **picture** run on from it:
 - **A clock that runs just far enough ahead.** For a press to arrive before its tick, the picture runs ahead of
   the server by the trip there and back. Pings measure it twice a second (five quick ones as a round starts):
   each pong says where the round's clock stood when the ping arrived. The page runs at the slowest of the last
-  ten, one freak aside, plus two ticks (`MARGIN`), and moves there gently: up to a quarter faster or a twentieth
-  slower for a moment, never backwards. If the connection stalls, the picture waits after 40 ticks.
-- **The other robots are not guessed at.** Guessing where someone else will walk makes them snap back at every
-  turn. In the picture they are drawn where the server last said they were, a few ticks back, read from a short
-  history, so they walk evenly however unevenly the ticks arrive. How far back follows the connection: as far
-  as the ticks have lately been late, easing forward a tick a second. The cost: you see the others a fraction
-  of a second behind your own robot (about the ping plus that cushion).
+  ten, one freak aside, plus three ticks (`MARGIN`; two until 29 December 2026), and moves there gently: up to a
+  quarter faster or a twentieth slower for a moment, never backwards. If the connection stalls, the picture waits after
+  40 ticks.
+- **The other robots** are drawn a few ticks back, where they are known to have been, so they walk evenly however
+  unevenly the ticks arrive. Guessing where someone will walk next makes them snap back at every turn, so that is not
+  done. How few ticks back decides how soon you see a friend move (the owner's ask, 29 December 2026: sooner):
+  - **Their presses come ahead of their tick.** The server passes each press on to the others the moment it has it
+    (`soon` in `net.ts`), which is `MARGIN` ticks before it is played. So where the people in a round will be for the
+    next three ticks is known, and they are drawn there (`KNOWN`). CPU players press nothing ahead: for them the
+    server's last word is all there is.
+  - **They are kept back by how late the ticks usually are** (93% of the last 180, `LATE_SHARE`), not by the latest one
+    lately. When one is later still, a robot walks on the way it was going for the few ticks missing, by the rules' own
+    walking: 6 ticks and a quarter of a tile at most (`WALK_ON`, `WALK_FAR`). If it had turned meanwhile, it is put right
+    over a few frames (`PUT_RIGHT`), a pixel or two.
+  - **Decoys** walk by inputs only the server has. While a robot has decoys out it is drawn at the same tick as they
+    are: any sooner, it would move a moment before them and give itself away.
+
+  In `tests/rounds.test.ts`, six whole rounds on every map over poor connections: 137,539 robots drawn, 0.7% of them
+  off by more than a pixel or two from where the server had them on that tick, and none leaping.
 - **Sounds** your own actions make, and blasts, are played from the picture, on time, and not again when the
-  server confirms them (`heard`). Knock-outs and everything about the others sound on the server's word.
+  server confirms them (`heard`: it keeps a list of the sounds made, `made`, by what, who and where). So are a friend's
+  bombs, kicks and throws, whose presses came ahead. Knock-outs and everything else sound on the server's word. (Until
+  29 December 2026 a sound was matched only by its kind and its exact tick, so one moved by a late press could be heard
+  twice, or not at all.)
 - **Scores, results and who is out** come only from the server's world.
 
 **Measured** in two browsers playing each other through a made-up connection (`tools/online-feel.py`), as seen
@@ -119,14 +143,50 @@ on one of them. "Uneven" is the share of frames, while walking, in which a robot
 
 | Connection each way | First version: press to move | uneven: yours / theirs | Now: press to move | uneven: yours / theirs |
 |---|---|---|---|---|
-| 5 to 7 ms (wired) | 95 ms | 38% / 36% | 20 ms | 3% / 1% |
-| 35 to 60 ms, with spikes | 181 ms | 38% / 39% | 23 ms | 0% / 3% |
-| 70 to 120 ms, with spikes | 352 ms | 75% / 71% | 27 ms | 1% / 1% |
+| 5 to 7 ms (wired) | 95 ms | 38% / 36% | 25 ms | 1% / 1% |
+| 35 to 60 ms, with spikes | 181 ms | 38% / 39% | 25 ms | 0% / 1% |
+| 70 to 120 ms, with spikes | 352 ms | 75% / 71% | 23 ms | 1% / 1% |
 | Playing on one screen, for comparison | | | 26 ms | 4 to 9% |
+
+How long after a friend's key press their robot starts that way on your screen (`friend_ms`; both on this computer, so
+the made-up connection twice over, theirs up and yours down, plus a frame or two of each browser):
+
+| Connection each way | Until 29 December 2026 | Now |
+|---|---|---|
+| 5 to 7 ms (wired) | 165 to 179 ms | 80 to 86 ms |
+| 35 to 60 ms, with spikes | 258 to 313 ms | 167 to 190 ms |
+| 70 to 120 ms, with spikes | 348 to 355 ms | 258 to 275 ms |
 
 About 20 to 27 ms is one frame, the least the test can see. The first version was uneven even on a perfect
 connection: it held ticks back to step them evenly and kept running dry. `tests/predict.test.ts` checks the same
-things without a browser, at 60 and 120 frames a second, on connections up to 150 ms each way.
+things without a browser, at 60 and 120 frames a second, on connections up to 150 ms each way, and how soon a friend's
+press is seen (`seen`). `tests/online.test.ts` checks the connection itself (silent, slow, closed, back in view, answers
+that cross your changes on the way) and `tests/rounds.test.ts` whole rounds with everything happening in them.
+
+**The server's own clock** (`schedule` in `worker.ts`). It wakes when the next tick is due (`nextAt` in `room.ts`)
+rather than every 8 ms, so ticks leave on time and evenly: up to 8 ms sooner.
+
+### The awkward moments (29 December 2026)
+
+A page hears of things late, or not at all while it is away. Each of these left someone stuck or confused, and
+`tools/online-check.py` now walks through them in real browser windows (all nine went wrong on the version before):
+
+- The host starts the next round, or goes back to the lobby, while your win animation is still playing: the old result
+  panel then came up over the new round, which could not be played. The animation is taken off with every change of
+  screen (`stopShow` in main.ts).
+- Your connection drops and the round is decided meanwhile: you were never told, and a host had no Next round button.
+- ...or the next round starts meanwhile: you came back behind the old result, unable to move. Each round has a number of
+  its own (`Score.id`), so a page coming back knows whether it is the one it left.
+- ...or the match ends and another begins without you: you were left in the old round, frozen. You now wait in the lobby.
+- The host leaves while the result is up: nobody had a Next round button. The panel is filled again when the room
+  changes (`fillResult`).
+- A link to another room, tapped by a page still in one, opened the old room.
+- Ready, then looking at another robot: any change by anyone put the old robot back. Looking at another robot tells the
+  room you are not ready.
+- The host drags a slider: every step went out, came back to everyone twice, and pulled the slider back to where it had
+  been a moment before. Changes go out at most every 120 ms and once more at the end (`setupChanged`), and each answer
+  says which of your changes it has taken in (`n`): an older one does not touch what you have changed since.
+- A page that said hello just as its room was being closed was never answered.
 
 What nobody can measure here is the real connection between a phone and Cloudflare, or the feel under a thumb.
 The menu during an online match shows the ping, to tell a slow connection from a fault.
@@ -136,20 +196,22 @@ The menu during an online match shows the ping, to tell a slow connection from a
 | From the page | |
 |---|---|
 | `hello` | first: the page's own id (kept in sessionStorage, so a reload is the same person), name, robot, dance, whether it is making the room, and the version of these messages (`PROTOCOL`: a page left open from before an update is turned away and told to reload) |
-| `me` | your robot, Ready, dance and name in the lobby |
-| `setup` | the host's setup |
+| `me` | your robot, Ready, dance and name in the lobby, when any of it has changed; `n` counts these and `setup` |
+| `setup` | the host's setup (at most every 120 ms while a slider is dragged); `n` as above |
 | `start`, `next`, `restart`, `lobby` | the host's buttons |
 | `in` | what you are pressing (five bits, and the way you steer, `IN_AIM`, while you fly a laptop's plane), the tick it is for (`k`), its number (`n`) and the round's (`e`) |
 | `ping` | every 15 s to keep the connection open; twice a second in a round, for the clock |
+| `sync`, `bye` | out of step; leaving |
 
 `PROTOCOL` is 3 since the laptop (18 November 2026), 4 since its plane was slowed (19 November 2026: a page from before would fly it differently), 5 since Power-ups (the same day: the setup has `itemShare`, and a custom mix means only which kinds): a tick's text is one character a player (`DIGITS`), or two for one steering a plane (one from `STEER`, which holds its five bits, then one from `AIMS`, the way: 64 of them). A page only sends its steering while its plane is up (`flyingAim` in main.ts), so the usual tick text is as short as ever. Another player's plane is drawn where the server last said, like their robot (`predict.ts` does not guess their steering).
-| `sync`, `bye` | out of step; leaving |
+`PROTOCOL` 28 since 29 December 2026 (`soon`, `n`, `Score.id`).
 
 | From the server | |
 |---|---|
-| `room` | who is in the room, the host, the setup, whether a match is on |
+| `room` | who is in the room, the host, the setup, whether a match is on; `n`, the last `me` or `setup` of yours it has taken in |
 | `round` | a new round: its world config, the seats, the score, and the number to send with its presses (`ep`) |
 | `ticks` | inputs for a run of ticks; sometimes a checksum; how far each person's presses have been taken in (`a`), when that changes |
+| `soon` | another person's press, passed on the moment it arrived: their place in the round (`s`), then as they sent it (`k`, `v`, `n`). It is played with its tick as ever; this only lets the other pages know sooner |
 | `snap` | the whole world, the seats and the score, and a new `ep` |
 | `pong` | the ping's own number back; in a round, where the round's clock stood when it arrived (`d`) |
 | `error` | something went wrong (`fatal`: the connection is closing: no such room, room full) |
@@ -170,6 +232,7 @@ directly, so GitHub does the upload.
 **Trying it on a computer:** `npm run build`, then `npx wrangler dev`, and open http://127.0.0.1:8787 in two
 browser windows. The server runs locally with the same code. `tools/online-feel.py` then measures how it feels
 over a slow connection (above); run it before and after any change to `predict.ts`, `online.ts` or `room.ts`.
+`tools/online-check.py` walks through the awkward moments (above); run it after any change to the room's screens too.
 
 ### One-time setup (done, November 2026)
 

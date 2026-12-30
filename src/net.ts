@@ -12,6 +12,9 @@
  * How your own robot moves at once: the page does not wait for the server. It runs a little ahead of it
  * (predict.ts), and says of each press which tick it is for (`k`). The server keeps the press until that tick
  * (`InputQueue`, the same few lines on both sides), so the tick comes out as the page already drew it.
+ *
+ * How the others' moves show soon: the server passes each press on to the other people the moment it has it
+ * (`soon`), rather than only with the tick it is for, so their pages know it a few ticks ahead.
  */
 import { AIM_STEPS, createWorld, type Dir, type ItemKind, type PlayerInput, type World, type WorldConfig } from './sim';
 import type { MatchSetup } from './setup';
@@ -22,7 +25,7 @@ import type { BotLevel } from './bot';
  * The version of these messages. A page says it in `hello`; the server turns away a page with another (one
  * left open from before an update), telling it to reload. Raise it whenever a message changes its meaning.
  */
-export const PROTOCOL = 27; // 3: the laptop's plane (steering in the inputs, planes and falling bombs in the world); 4: the plane slower, turning less, flying longer; 5: Power-ups (itemShare in the setup), and a custom mix is only which kinds; 6: Brick density (brickShare) and a switch for each kind (itemOn); 7: the area the falling blocks leave is a clean rectangle on every size (9 by 7 on Standard); 8: the plane with one bomb, 6 s, off towards the middle, turning tighter, and the blocks falling faster; 9: the input mask keeps the plane's steering (it was wiped), and the Mode bubbles (randomRules, rolledKey in the setup); 10: the kinds every arena is sure to have (`sure` in the round's config: not one set to Rare or Very rare); 11: Item drop (itemDrop in the setup and the round's config), quick chat (`chat`), the plane faster and turning tighter; 12: the Wild West's railway and TNT (`rails`, `tnt` in the round's config; the train and lit TNT in the world); 13: bricks on the railway (a train smashes them), trains every 8 to 12 s; 14: the Frozen Lake map (`ice` in the round's config: robots and bombs slide, bombs bounce); 15: the ice more slippery (ICE_GRIP), bombs sliding further; 16: the Factory map (`belts` in the round's config: conveyor belts carry robots and bombs, and turn round now and then); 17: the decoy and trip wire power-ups (decoys and wires in the world, trip wires held, two more kinds in the setup's mix); 18: a bomb's fuse 2.58 s (155 ticks); 19: the Blackout map (`dark` in the round's config) and the flashlight power-up (`torchTicks`); 20: Blackout's flash every 5 s for 0.7 s; 21: every 3 s for 0.8 s; 22: a 0.25 s pause after a throw before the glove lifts or throws again (`throwWait`); 23: that pause 0.15 s; 24: overtime (the rectangle in the middle closes ring by ring, 30 s apart: shrinkMain, shrinkRings); 25: the Zombies mode (`horde` in the round's config: gates, the horde and turned robots in the world) and Blackout's Lights on (no `dark`); 26: the bubble power-up (another kind in the setup's mix; `bubbleTicks` and the bubble's drift in the world); 27: the overclock and scrambler power-ups (`clockTicks`, `scrambleTicks`), and decoys that each roam on their own (a hard CPU's inputs after the players' in each tick) and drop fake bombs (`fakeBombs`, `fakeFlames` in the world)
+export const PROTOCOL = 28; // 3: the laptop's plane (steering in the inputs, planes and falling bombs in the world); 4: the plane slower, turning less, flying longer; 5: Power-ups (itemShare in the setup), and a custom mix is only which kinds; 6: Brick density (brickShare) and a switch for each kind (itemOn); 7: the area the falling blocks leave is a clean rectangle on every size (9 by 7 on Standard); 8: the plane with one bomb, 6 s, off towards the middle, turning tighter, and the blocks falling faster; 9: the input mask keeps the plane's steering (it was wiped), and the Mode bubbles (randomRules, rolledKey in the setup); 10: the kinds every arena is sure to have (`sure` in the round's config: not one set to Rare or Very rare); 11: Item drop (itemDrop in the setup and the round's config), quick chat (`chat`), the plane faster and turning tighter; 12: the Wild West's railway and TNT (`rails`, `tnt` in the round's config; the train and lit TNT in the world); 13: bricks on the railway (a train smashes them), trains every 8 to 12 s; 14: the Frozen Lake map (`ice` in the round's config: robots and bombs slide, bombs bounce); 15: the ice more slippery (ICE_GRIP), bombs sliding further; 16: the Factory map (`belts` in the round's config: conveyor belts carry robots and bombs, and turn round now and then); 17: the decoy and trip wire power-ups (decoys and wires in the world, trip wires held, two more kinds in the setup's mix); 18: a bomb's fuse 2.58 s (155 ticks); 19: the Blackout map (`dark` in the round's config) and the flashlight power-up (`torchTicks`); 20: Blackout's flash every 5 s for 0.7 s; 21: every 3 s for 0.8 s; 22: a 0.25 s pause after a throw before the glove lifts or throws again (`throwWait`); 23: that pause 0.15 s; 24: overtime (the rectangle in the middle closes ring by ring, 30 s apart: shrinkMain, shrinkRings); 25: the Zombies mode (`horde` in the round's config: gates, the horde and turned robots in the world) and Blackout's Lights on (no `dark`); 26: the bubble power-up (another kind in the setup's mix; `bubbleTicks` and the bubble's drift in the world); 27: the overclock and scrambler power-ups (`clockTicks`, `scrambleTicks`), and decoys that each roam on their own (a hard CPU's inputs after the players' in each tick) and drop fake bombs (`fakeBombs`, `fakeFlames` in the world); 28: presses passed on to the others at once (`soon`), which round a score is of (`id`), and which of a page's changes a `room` has taken in (`n`)
 
 /** Room codes: four letters, without the ones easily mixed up (I, O) or that spell words easily (vowels). */
 export const CODE_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ';
@@ -311,16 +314,18 @@ export interface Score {
   matchWinner: number;
   /** rounds started in this match */
   roundNo: number;
+  /** rounds started in this room, never the same twice: which round this is (a page coming back may find another) */
+  id: number;
 }
 
 /** What the page sends. */
 export type ClientMsg =
   /** the first message: who this is (an id kept by the page, so a dropped connection comes back as the same person) */
   | { t: 'hello'; id: string; name: string; colorId: string; dance: DanceId; create: boolean; pv?: number }
-  /** their robot, Ready, dance and name in the lobby */
-  | { t: 'me'; colorId: string; ready: boolean; dance: DanceId; name: string }
+  /** their robot, Ready, dance and name in the lobby. `n`: counts this page's `me` and `setup` messages (see `room`) */
+  | { t: 'me'; colorId: string; ready: boolean; dance: DanceId; name: string; n?: number }
   /** the host's match setup (the CPU players and the rules) */
-  | { t: 'setup'; setup: MatchSetup }
+  | { t: 'setup'; setup: MatchSetup; n?: number }
   /** the host: start the match */
   | { t: 'start' }
   /** what this player is pressing (StampedInput), in the round with this number (`e`: the `ep` the page was last given) */
@@ -343,8 +348,12 @@ export type ClientMsg =
 
 /** What the server sends. */
 export type ServerMsg =
-  /** the room: who is in it, who hosts, the setup, and whether a match is on. Sent whenever any of it changes. */
-  | { t: 'room'; code: string; you: number; host: number; members: MemberInfo[]; setup: MatchSetup; playing: boolean }
+  /**
+   * the room: who is in it, who hosts, the setup, and whether a match is on. Sent whenever any of it changes. `n`: the
+   * last `me` or `setup` of this page's the server had taken in, so a page can tell an answer from before its latest
+   * change (which would put that change back for a moment) from one after it
+   */
+  | { t: 'room'; code: string; you: number; host: number; members: MemberInfo[]; setup: MatchSetup; playing: boolean; n: number }
   /** a round starts: build its world from `cfg`. `seats` says who is in each place. `ep`: to send back with every press. */
   | { t: 'round'; cfg: WorldConfig; seats: Seat[]; score: Score; ep: number }
   /**
@@ -352,6 +361,12 @@ export type ServerMsg =
    * place, the `n` of the last press taken in (sent when it has changed)
    */
   | { t: 'ticks'; from: number; i: string[]; sum?: [number, number]; a?: number[] }
+  /**
+   * another person's press, passed on the moment the server had it: from place `s` in the round, the rest as they
+   * sent it (`in`). It is played on its tick like any other (it comes again in that tick's `ticks`): this only
+   * lets the other pages know of it sooner (predict.ts)
+   */
+  | { t: 'soon'; s: number; k: number; v: number; n: number }
   /** the whole world (after `world.tick`), to carry on from */
   | { t: 'snap'; world: WorldData; seats: Seat[]; score: Score; ep: number }
   /** `d`, in a round: where the round's clock stood when the ping arrived, in ticks (tick T is stepped when it reaches T) */

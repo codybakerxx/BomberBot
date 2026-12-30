@@ -1196,6 +1196,25 @@ for (let seed = 1; seed <= 40; seed++) {
   assert.deepEqual(w.over, { winner: 1 }, 'and the result stands');
 }
 
+// 20b. a robot crushed by a falling block while carrying a bomb: the bomb goes with it (it does not go off, from
+// inside the solid block, as it did until 29 December 2026), and it is one bomb fewer out for whoever dropped it
+{
+  const w = createWorld({ seed: 5, players: [{ colorId: 'a' }, { colorId: 'b' }], softDensity: 0, roundTicks: TICK_HZ });
+  const p = w.players[0];
+  p.canGrab = true;
+  step(w, [{ dir: 0, a: true, b: false }]);
+  step(w, [none]);
+  step(w, [{ dir: 0, a: false, b: true }]);
+  assert.ok(p.carrying > 0, 'it lifts its bomb');
+  while (p.alive && w.tick < 5 * TICK_HZ) {
+    for (const b of w.bombs) b.fuse = 60; // (it must not go off first)
+    step(w, [{ dir: 0, a: false, b: true }]);
+  }
+  assert.ok(!p.alive && w.tiles[1 * w.w + 1] === HARD, 'and the first block lands on it, in its corner');
+  assert.equal(w.bombs.length, 0, 'the bomb is crushed with it');
+  assert.ok(p.activeBombs === 0 && p.carrying === 0);
+}
+
 // 21. the lobby's match options: starting power, the power-up mix, how fast the blocks close in
 {
   const players = [{ colorId: 'a' }, { colorId: 'b' }];

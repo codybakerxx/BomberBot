@@ -21,6 +21,8 @@ import './dark.test';
 import './horde.test';
 import './room.test';
 import './predict.test';
+import './online.test';
+import './rounds.test';
 import './push.test';
 import './friends.test';
 import './firstperson.test';

@@ -1716,13 +1716,17 @@ let warmed = '';
  * robots each need a new one at once (the first time each walks a new way).
  * Call this every frame with the robots in the round; it makes what is
  * missing for at most `ms` thousandths of a second and then stops until the
- * next call. `ctx` and `s` are what drawRobot will be given.
+ * next call. `ctx` and `s` are what drawRobot will be given. True once
+ * nothing is missing.
  */
-export function warmRobots(ctx: Ctx, s: number, wanted: Wanted[], ms: number): void {
+export function warmRobots(ctx: Ctx, s: number, wanted: Wanted[], ms: number): boolean {
   const m = ctx.getTransform();
-  const px = Math.max(4, Math.round(s * Math.hypot(m.a, m.b)));
+  return warmAt(Math.max(4, Math.round(s * Math.hypot(m.a, m.b))), wanted, ms);
+}
+/** The same, for robots drawn at `px` pixels to the tile. */
+export function warmAt(px: number, wanted: Wanted[], ms: number): boolean {
   const sig = `${px}|${wanted.map((w) => w.c.id + w.c.body + w.kind + (w.moves?.length ?? '')).join('|')}`;
-  if (sig === warmed) return;
+  if (sig === warmed) return true;
   const t0 = performance.now();
   const need = (c: BotColor, facing: Dir, frame: number, armL: number, armR: number, pale: boolean, xEyes: boolean, fine = true): boolean => {
     if (sprites.has(spriteKey(c, facing, frame, armL, armR, pale, xEyes, px, fine))) return true;
@@ -1732,32 +1736,33 @@ export function warmRobots(ctx: Ctx, s: number, wanted: Wanted[], ms: number): v
   const ways: Dir[] = [2, 1, 4, 3];
   // standing first, so that nothing is missing from the very first picture; then the walks
   for (const w of wanted) {
-    if (w.kind === 'walk') for (const f of ways) if (!need(w.c, f, -1, 0, 0, false, false)) return;
+    if (w.kind === 'walk') for (const f of ways) if (!need(w.c, f, -1, 0, 0, false, false)) return false;
   }
   for (const w of wanted) {
     if (w.kind === 'walk') {
-      for (const f of ways) for (let i = 0; i < WALK_FRAMES; i++) if (!need(w.c, f, i, 0, 0, false, false)) return;
+      for (const f of ways) for (let i = 0; i < WALK_FRAMES; i++) if (!need(w.c, f, i, 0, 0, false, false)) return false;
     } else if (w.kind === 'burnt') {
-      for (const f of ways) if (!need(w.c, f, -1, 0, 0, false, true)) return;
+      for (const f of ways) if (!need(w.c, f, -1, 0, 0, false, true)) return false;
     } else if (w.kind === 'stand' || w.kind === 'wave') {
-      if (!need(w.c, 2, -1, 0, 0, false, false, false)) return;
-      if (w.kind === 'wave') for (let i = 2; i <= ARM_STEPS; i += 2) if (!need(w.c, 2, -1, 0, i, false, false, false)) return;
+      if (!need(w.c, 2, -1, 0, 0, false, false, false)) return false;
+      if (w.kind === 'wave') for (let i = 2; i <= ARM_STEPS; i += 2) if (!need(w.c, 2, -1, 0, i, false, false, false)) return false;
     } else if (w.kind === 'ghost') {
       const a = Math.round(GHOST_ARMS[0] * ARM_STEPS);
-      if (!need(w.c, 2, -1, a, a, true, false)) return;
+      if (!need(w.c, 2, -1, a, a, true, false)) return false;
     } else if (w.moves) {
       // a victory dance: every picture its moments use
       for (const m of w.moves) {
         const p = pictureOf(m.facing, m.walk, m.moving, m.pose);
-        if (!need(w.c, m.facing === 0 ? 2 : m.facing, p.frame, p.armL, p.armR, false, false, m.pose.fine !== false)) return;
+        if (!need(w.c, m.facing === 0 ? 2 : m.facing, p.frame, p.armL, p.armR, false, false, m.pose.fine !== false)) return false;
       }
     } else {
       // the winner's jump (one arm up), then each step of the dance (one arm rising as the other falls)
-      if (!need(w.c, 2, -1, 0, ARM_STEPS, false, false)) return;
-      for (let i = 0; i <= ARM_STEPS; i++) if (!need(w.c, 2, -1, i, ARM_STEPS - i, false, false)) return;
+      if (!need(w.c, 2, -1, 0, ARM_STEPS, false, false)) return false;
+      for (let i = 0; i <= ARM_STEPS; i++) if (!need(w.c, 2, -1, i, ARM_STEPS - i, false, false)) return false;
     }
   }
   warmed = sig;
+  return true;
 }
 
 /**

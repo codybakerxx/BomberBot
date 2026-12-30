@@ -5,7 +5,9 @@
  * opened as a file has none (main.ts registers it only on the website).
  *
  * - The game page: from the network when there is one, so an update shows at once; the copy saved last time
- *   when there is not (or the network takes more than 4 seconds). Local play then works offline.
+ *   when there is not (or the network takes more than 4 seconds). Local play then works offline. What the network
+ *   sends is saved for next time even when it comes after those 4 seconds: a phone whose network was always slower
+ *   than that kept opening the same old copy, until 29 December 2026.
  * - The font and the icons: kept once fetched, and used from the copy.
  * - /api/ (online rooms, notifications) is never touched: it needs the network.
  * - A notification (push): the server's message (locked for this phone; the browser opens it) says who
@@ -36,20 +38,11 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-/** The network, giving up after `ms`. */
-function fetchWithin(req, ms) {
+/** `asked` (a fetch), or an error once it has taken `ms`. */
+function within(asked, ms) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('slow')), ms);
-    fetch(req).then(
-      (r) => {
-        clearTimeout(timer);
-        resolve(r);
-      },
-      (e) => {
-        clearTimeout(timer);
-        reject(e);
-      },
-    );
+    asked.then(resolve, reject).finally(() => clearTimeout(timer));
   });
 }
 
@@ -61,22 +54,26 @@ self.addEventListener('fetch', (event) => {
 
   // the game page itself (any address of it, ?room=CODE included): network first, the saved copy without one
   if (req.mode === 'navigate') {
-    event.respondWith(
-      fetchWithin(req, 4000)
+    const asked = fetch(req);
+    // (copied before anything reads it, and the worker kept awake until it is saved. Only the page: an icon opened on
+    // its own was saved as the game)
+    event.waitUntil(
+      asked
         .then((r) => {
-          if (r.ok && url.origin === location.origin) {
-            const copy = r.clone();
-            caches.open(CACHE).then((c) => c.put('/', copy));
-          }
-          return r;
+          if (!r.ok || url.origin !== location.origin || !(r.headers.get('content-type') || '').includes('text/html')) return;
+          const copy = r.clone();
+          return caches.open(CACHE).then((c) => c.put('/', copy));
         })
-        .catch(() =>
-          caches
-            .open(CACHE)
-            .then((c) => c.match('/'))
-            .then((r) => r || caches.match('/'))
-            .then((r) => r || Response.error()),
-        ),
+        .catch(() => {}),
+    );
+    event.respondWith(
+      within(asked, 4000).catch(() =>
+        caches
+          .open(CACHE)
+          .then((c) => c.match('/'))
+          .then((r) => r || caches.match('/'))
+          .then((r) => r || asked.catch(() => Response.error())),
+      ),
     );
     return;
   }

@@ -11,6 +11,7 @@ get a spike of 70 more). Try 5,2 (wired), 35,25 (a phone), 70,50 (a poor connect
 It prints, as seen on the host's screen:
   delay_ms  from a key press to the host's own robot starting that way (about 20 to 27 is one frame: the
             same as playing on this screen)
+  friend_ms from the friend's key press, on their screen, to their robot starting that way on the host's
   own       the host's own robot while walking: frames it stood still (stalls) or leapt (jumps)
   other     the same for the friend's robot
   net       the connection: ping, how far the picture runs ahead, checksums, presses that arrived late
@@ -54,8 +55,9 @@ SHIM = """
 WHOLE_MS = "const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (f) => raf((t) => f(Math.round(t)));" if os.environ.get("WHOLE_MS") else ""
 REC = """
 window.__rec = []; window.__keys = [];
-addEventListener('keydown', e => { if (!e.repeat) window.__keys.push([performance.now(), e.code]); }, true);
-(function loop(){ const g = window.__game; if (g) { const w = g.view || g.world; if (w && w.players[1]) __rec.push([performance.now(), w.players[0].x, w.players[1].y]); } requestAnimationFrame(loop); })();
+const T0 = performance.timeOrigin;  // (so times on the two pages can be compared)
+addEventListener('keydown', e => { if (!e.repeat) window.__keys.push([T0 + performance.now(), e.code]); }, true);
+(function loop(){ const g = window.__game; if (g) { const w = g.view || g.world; if (w && w.players[1]) __rec.push([T0 + performance.now(), w.players[0].x, w.players[1].y]); } requestAnimationFrame(loop); })();
 """
 async def main():
     async with async_playwright() as p:
@@ -77,20 +79,24 @@ async def main():
                 await pg.keyboard.down(k); await pg.wait_for_timeout(ms); await pg.keyboard.up(k); await pg.wait_for_timeout(140)
         await asyncio.gather(walk(h, 'ArrowRight', 'ArrowLeft', 14, 330), walk(f, 'ArrowDown', 'ArrowUp', 14, 330))
         await h.wait_for_timeout(600)
-        rec = await h.evaluate("__rec"); keys = await h.evaluate("__keys")
+        rec = await h.evaluate("__rec"); keys = await h.evaluate("__keys"); theirs = await f.evaluate("__keys")
         stats = await h.evaluate("__game.net.stats()")
         await b.close()
-    # how long after each key press the host's own robot first moves that way
-    lat = []
-    for t, code in keys:
-        sign = 1 if code == 'ArrowRight' else -1 if code == 'ArrowLeft' else 0
-        if not sign: continue
-        prev = None
-        for r in rec:
-            if r[0] > t and prev is not None and (r[1] - prev[1]) * sign > 1e-6:
-                if r[0] - t < 1000: lat.append(r[0] - t)
-                break
-            prev = r
+    # how long after each key press a robot first moves that way on the host's screen
+    def after(keys, col, ways):
+        out = []
+        for t, code in keys:
+            sign = ways.get(code)
+            if not sign: continue
+            prev = None
+            for r in rec:
+                if r[0] > t and prev is not None and (r[col] - prev[col]) * sign > 1e-6:
+                    if r[0] - t < 700: out.append(r[0] - t)  # (longer: it was blocked, and this is a later press)
+                    break
+                prev = r
+        return out
+    lat = after(keys, 1, {'ArrowRight': 1, 'ArrowLeft': -1})
+    friend = after(theirs, 2, {'ArrowDown': 1, 'ArrowUp': -1})
     # evenness: within each stretch of walking, how many frames the robot stood still or leapt
     def even(col):
         d = [(c[0], abs(c[col] - a[col]) / max(1e-3, (c[0] - a[0]) / 16.667)) for a, c in zip(rec, rec[1:]) if c[0] - a[0] < 40]
@@ -112,5 +118,6 @@ async def main():
     print(json.dumps(dict(
         link=LAT, presses=len(lat),
         delay_ms=dict(median=round(statistics.median(lat)), worst=round(max(lat))) if lat else None,
+        friend_ms=dict(median=round(statistics.median(friend)), worst=round(max(friend))) if friend else None,
         own=even(1), other=even(2), net=stats)))
 asyncio.run(main())
