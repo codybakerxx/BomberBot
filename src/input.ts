@@ -102,8 +102,9 @@ export class PadReader {
   b = false;
   /** the stick or D-pad at any angle, for steering a plane (aimOf), or undefined */
   aim: number | undefined = undefined;
-  /** the right stick across, -1 to 1 (first person looks round with it) */
+  /** the right stick across and down, -1 to 1 (first person looks round with it, and behind: Rear view) */
   rx = 0;
+  ry = 0;
   /** the left stick, or the D-pad as a unit length, right and down (first person reads it as a joystick); null if neither */
   stick: [number, number] | null = null;
   private latchA = false;
@@ -122,6 +123,7 @@ export class PadReader {
     const x = gp.axes[0] ?? 0;
     const y = gp.axes[1] ?? 0;
     this.rx = gp.axes[2] ?? 0;
+    this.ry = gp.axes[3] ?? 0;
     const along = (d: Dir): number => (d === 1 ? -y : d === 2 ? y : d === 3 ? -x : d === 4 ? x : 0);
     const strongest: Dir = Math.abs(x) > Math.abs(y) ? (x < 0 ? 3 : 4) : y < 0 ? 1 : 2;
     if (this.stickDir && along(this.stickDir) > STICK_HOLD && along(strongest) < along(this.stickDir) * STICK_SWITCH) {
@@ -160,7 +162,7 @@ export class PadReader {
     this.heldDir = this.stickDir = 0;
     this.a = this.b = false;
     this.aim = undefined;
-    this.rx = 0;
+    this.rx = this.ry = 0;
     this.stick = null;
   }
   /** For a robot this controller drives: once per tick. */

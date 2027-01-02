@@ -131,9 +131,12 @@ export class SwipePad {
    * leg). Only counted here, never read: the pad answers exactly as it did before they were. First person's mixes of
    * Drag to look and Turn as you walk (firstperson.ts `lookWalk`) tell by them a second swipe the same way from the
    * first still held, and a first reading put right (neither count moves) from a swipe that turned.
+   * `brisk`: how fast the last of them set off, in px a ms, for Lookout (lookout.ts) to tell a swipe from a thumb that
+   * creeps on while it holds. Only measured, as the counts.
    */
   strokes = 0;
   bends = 0;
+  brisk = 0;
 
   private down = false;
   private resting = true;
@@ -144,6 +147,7 @@ export class SwipePad {
   private sx = 0; // where and when the thumb last moved appreciably
   private sy = 0;
   private st = 0;
+  private off = 0; // when it last came down, or left a rest (`brisk`)
   private settled = true;
   // the leg of the swipe being followed
   private ox = 0; // where it began
@@ -162,7 +166,7 @@ export class SwipePad {
     this.settled = true;
     this.x = this.cx = this.sx = x;
     this.y = this.cy = this.sy = y;
-    this.st = t;
+    this.st = this.off = t;
   }
 
   release(): void {
@@ -211,6 +215,7 @@ export class SwipePad {
       // a deliberate stroke out of the quiet zone
       this.resting = false;
       this.strokes++;
+      this.brisk = Math.max(0, len - SETTLE_PX) / Math.max(4, t - this.off);
       this.dir = this.nearest(vx, vy);
       this.aim(this.cx, this.cy, vx, vy, len);
       this.young = len < REVISE_UNTIL;
@@ -268,6 +273,7 @@ export class SwipePad {
 
   private settle(t: number): void {
     if (Math.hypot(this.x - this.sx, this.y - this.sy) > SETTLE_PX) {
+      if (this.settled) this.off = t;
       this.sx = this.x;
       this.sy = this.y;
       this.st = t;

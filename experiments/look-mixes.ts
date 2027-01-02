@@ -70,6 +70,7 @@ function rounds(style: FpStyle, late: number): string {
         const saw = Math.round(picture[Math.max(0, picture.length - 1 - late)] / QUARTER);
         pad = dir ? lanes[(((lanes.indexOf(dir) - saw) % 4) + 4) % 4] : 0;
         s.strokes++;
+        s.swipe = pad ? { dir: pad, far: 45, down: true } : null;
       }
       const asked: Dir = s.read({ dir: pad, a, b }, me, t, w).dir;
       if (want && !b && asked !== want) other++;
@@ -101,7 +102,7 @@ if (process.argv[2] === 'rounds') {
   const late = Number(process.env.LATE ?? 7);
   console.log(`Pressed by the picture of ${late} ticks before, a minute of play:\n`);
   console.log('style      swings  turned in all  enemy in picture  went another way');
-  for (const style of ['look', 'smart', 'looksmart', 'lookblocks', 'lookrival'] as FpStyle[]) console.log(rounds(style, late));
+  for (const style of ['look', 'smart', 'looksmart', 'lookblocks', 'lookrival', 'lookout'] as FpStyle[]) console.log(rounds(style, late));
 } else {
   const times = [60, 120, 200, 300, 500, 900];
   console.log('A level swipe across the arena (390 px wide): where the view ends up, and when that was settled\n');

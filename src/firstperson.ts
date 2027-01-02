@@ -17,6 +17,7 @@ import type { MapId, Prefs } from './setup';
 import type { PadSwipe } from './input';
 import { AstraMove } from './astra';
 import { FaceRival, turnsTo, Walked } from './lookwalk';
+import { Lookout, pullUp } from './lookout';
 import { HEAD_TOP, RobotModels } from './robot3d';
 import { BombModels } from './bomb3d';
 import { fuseShare, WARNING_TICKS, wickEnd } from './bomb';
@@ -132,6 +133,15 @@ const HAND_PAUSE = 1.2;
 const SET_OFF = 0.3;
 /** Stopped this far out of the middle of its tile, a robot counts as reaching the opening on the next one (`canGo`). */
 const LEANING = 0.2;
+/** Lookout: Behind's camera pulls up, and comes back down, over about this long (seconds). Swinging right round it goes
+ * up by this share of the way, while it has more than SWING_FROM quarter turns to go: over the blocks, not through them. */
+const RISE_EASE = 0.25;
+const SWING_RISE = 0.8;
+const SWING_FROM = 0.6;
+/** Lookout: a second swipe the same way, from a thumb that never lifted, sets off at least this fast (CSS px a ms). */
+const BRISK = 0.3;
+/** Rear view: the picture turns to look behind, and back, about this quickly (seconds: done in about 0.15). */
+const REAR_EASE = 0.045;
 /** The view never tilts down further than this (radians, about 80°): Look down on a high camera stops short of straight down. */
 const MAX_TILT = 1.4;
 /** The four plain pad directions as an aim (AIM_STEPS steps clockwise from the screen's right), for a pad that gives no aim. */
@@ -158,6 +168,9 @@ const AIM_OF_DIR: Record<number, number> = { 4: 0, 2: AIM_STEPS / 4, 3: AIM_STEP
  * - looksmart, lookblocks, lookrival: mixes of look and smart (`lookWalk`). The pad walks at once, any way from the
  *   camera, and the view turns by itself: with the robot at a corner, once it has walked two blocks one way, or to
  *   face the nearest enemy. A finger on the arena looks, and keeps the view while it is down.
+ * - lookout: the pad walks at once, any way from the camera; the view turns with the robot at a corner, a moment ahead
+ *   of it, and stays forward when it backs away, pulling up; swiped the way it is going, it comes round to face it
+ *   (lookout.ts). The arena as look90, and looking never changes where the robot goes.
  */
 export type FpStyle = Prefs['fpStyle'];
 /** A pad direction as quarter turns from straight ahead: up 0, right 1, down 2, left -1. */
@@ -173,9 +186,13 @@ export function movesAsTopDown(style: FpStyle): boolean {
 export function looksAndWalks(style: FpStyle): boolean {
   return style === 'looksmart' || style === 'lookblocks' || style === 'lookrival';
 }
-/** Drag to look's newer tests (1 January 2027): while a finger is on the arena, the view keeps the look it has. */
+/** Drag to look (90° swipes) and Lookout: a quick swipe on the arena turns exactly a quarter turn (`ArenaSwipe`). */
+export function swipesArena(style: FpStyle): boolean {
+  return style === 'look90' || style === 'lookout';
+}
+/** The styles of 1 January 2027: while a finger is on the arena, the view keeps the look it has. */
 function keepsLook(style: FpStyle): boolean {
-  return style === 'look90' || looksAndWalks(style);
+  return swipesArena(style) || looksAndWalks(style);
 }
 
 /**
@@ -264,6 +281,8 @@ export class Steering {
   /** the mixes: how many swipes the pad has had, and bends in them (swipe.ts), set before each `read`; and as last read */
   strokes = 0;
   bends = 0;
+  /** Lookout: how briskly the last stroke set off (swipe.ts `brisk`) */
+  brisk = Infinity;
   private strokesRead = 0;
   private bendsRead = 0;
   /** the mixes: half the field of view (radians) and how many blocks the camera is behind, set with the strokes */
@@ -287,6 +306,10 @@ export class Steering {
   private pace = 100;
   private readonly walked = new Walked();
   private readonly rival = new FaceRival();
+  /** Lookout (lookout.ts), and how far up its camera is, 0 to 1, and how fast it is going up */
+  private readonly lookout = new Lookout();
+  rise = 0;
+  private rising = 0;
 
   /** The mixes: nothing held, nobody faced, the count of blocks walked starts again. */
   private letGo(): void {
@@ -294,12 +317,14 @@ export class Steering {
     this.onward = this.pressTurned = this.setOff = false;
     this.walked.reset();
     this.rival.reset();
+    this.lookout.reset();
   }
 
   reset(direction: Dir): void {
     this.astra.reset();
     this.letGo();
     this.grabbed = this.swung = false;
+    this.rise = this.rising = 0;
     this.base = CARDINAL.indexOf(direction || 2);
     this.target = this.shown = this.base * QUARTER;
     this.glance = 0;
@@ -445,9 +470,10 @@ export class Steering {
     this.shown += radians;
     this.target += radians;
     if (Math.abs(this.target / QUARTER - this.base) > LANE_SWITCH) {
+      const was = this.base;
       this.base = Math.round(this.target / QUARTER);
       this.astra.cancel();
-      if (looksAndWalks(this.style)) this.byHand();
+      if (looksAndWalks(this.style) || this.style === 'lookout') this.byHand(was);
       else this.held = 0; // turn as you walk: the held direction is read afresh from the new lane
       this.waiting = false;
     }
@@ -474,7 +500,9 @@ export class Steering {
    * finger had (quarter turns a second to the right), but never so fast that the view would swing past it.
    */
   swingTo(to: number, speed = 0): void {
+    const was = this.base;
     this.base = to;
+    if (to !== was && this.style === 'lookout') this.byHand(was);
     this.target = to * QUARTER;
     this.glance = 0;
     const gap = this.target - this.shown, most = (1.8 / GLIDE) * (this.pace / 100) * Math.abs(gap);
@@ -499,9 +527,11 @@ export class Steering {
     return this.swung && time < this.halfwayAt + REACT ? this.swungFrom : this.base;
   }
 
-  /** The mixes: the player has turned the view to another lane. Up walks where you look; the other ways carry on. */
-  private byHand(): void {
+  /** The mixes and Lookout: the player has turned the view to another lane. Up walks where you look; the other ways carry
+   * on. (In Lookout: running the way you looked, or not.) */
+  private byHand(was: number): void {
     this.swung = this.soft = false;
+    this.lookout.byHand(was, this.base);
     this.follow = 0;
     this.pressLane = this.base;
     this.pressTurned = false;
@@ -520,12 +550,12 @@ export class Steering {
       this.held = 0;
       return;
     }
-    if (looksAndWalks(this.style)) {
+    if (looksAndWalks(this.style) || this.style === 'lookout') {
       this.lookedAt = time;
       this.base += quarters;
       this.target = this.base * QUARTER;
       this.glance = 0;
-      this.byHand();
+      this.byHand(this.base - quarters);
       return;
     }
     this.base = Math.round(this.target / QUARTER) + quarters;
@@ -617,6 +647,14 @@ export class Steering {
       this.spin = 0;
       this.shown += (goal - this.shown) * (1 - Math.exp(-dt / (TURN_EASE * 100 / speed)));
     }
+    if (this.style === 'lookout') {
+      // (Behind's camera pulls up and comes down on a spring of its own; a swing right round goes up and over a little)
+      const over = SWING_RISE * Math.min(1, Math.max(0, Math.abs(goal - this.shown) / QUARTER - SWING_FROM));
+      const up = Math.max(this.lookout.rise, over), w = 2 / RISE_EASE;
+      const off = this.rise - up, push = (this.rising + w * off) * dt, fade = Math.exp(-w * dt);
+      this.rising = (this.rising - w * push) * fade;
+      this.rise = up + (off + push) * fade;
+    }
     if (this.swung && this.halfwayAt === Infinity) {
       const at = this.shown / QUARTER;
       if (Math.abs(at - this.base) < Math.abs(at - this.swungFrom)) this.halfwayAt = time;
@@ -640,10 +678,11 @@ export class Steering {
       this.letGo();
       return raw; // the wall and the plane have their own controls
     }
-    const { a, b } = raw, mix = looksAndWalks(this.style);
+    const { a, b } = raw, mix = looksAndWalks(this.style), scout = this.style === 'lookout';
     let dir = raw.dir;
-    // (the mixes: a second swipe the same way, from a thumb at rest, is a new press)
-    const again = mix && this.strokes !== this.strokesRead;
+    // (the mixes, Lookout: a second swipe the same way, from a thumb at rest, is a new press)
+    // (Lookout: only a brisk one. A thumb creeping on while it holds must never turn the view round)
+    const again = (mix || (scout && (dir !== this.held || this.brisk >= BRISK))) && this.strokes !== this.strokesRead;
     if (this.muted && (dir !== this.muted || again)) this.muted = 0;
     if (this.muted) dir = 0;
     // The rules reverse walking themselves, after counting down one tick. Only turns are local.
@@ -812,10 +851,12 @@ export class Steering {
       }
       case 'looksmart':
       case 'lookblocks':
-      case 'lookrival': {
+      case 'lookrival':
+      case 'lookout': {
         // (the pad reads a swipe from very little of it, and puts that right as more of it comes: still the one press)
         const reread = fresh && !again && !!dir && !!was && this.bends === this.bendsRead && !!this.swipe?.down && this.swipe.dir === dir;
-        walk = this.lookWalk(dir, was, fresh, reread, p, time, flipped, world);
+        walk = scout ? this.scout(dir, fresh, again && dir === was, reread, p, time, flipped, world)
+          : this.lookWalk(dir, was, fresh, reread, p, time, flipped, world);
         break;
       }
       default: // look, swipe, look90: forward, back and sideways from the camera's lane
@@ -827,7 +868,7 @@ export class Steering {
     // throw only, ask for that direction if the last walk didn't already set it. Never edit the player.
     // (On the map's directions a throw goes the way the robot faces, as top down.)
     if (b && !p.prevB && p.carrying && p.throwWait <= 1 && !p.bubbleTicks) {
-      const ahead = mix ? lane(this.reading(time)) : this.facing;
+      const ahead = mix ? lane(this.reading(time)) : scout ? lane(this.lookout.ahead(this.base)) : this.facing;
       walk = !walk && p.facing === ahead ? 0 : flipped ? BACK[ahead] : ahead;
     }
     return { dir: walk, a, b };
@@ -935,6 +976,22 @@ export class Steering {
       if (!foe && walked && walked === (flipped ? BACK[this.bound] : this.bound)) this.swing(turnsTo(this.base, walked), time, true);
     }
     return this.waiting || time - this.turnedAt < SNAP_WALK ? 0 : this.bound;
+  }
+
+  /** Lookout (lookout.ts): what the pad asks for, and the view swung and leaned as it says. */
+  private scout(dir: Dir, fresh: boolean, again: boolean, reread: boolean, p: Player, time: number, flipped: boolean, w?: World): Dir {
+    if (this.turnRound) {
+      // a double tap on the pad: the view turns round where you stand
+      this.turnRound = false;
+      this.turn(2, time);
+    }
+    const mine = this.grabbed || !!this.stick;
+    if (mine) this.steady();
+    const swiped = !!dir && this.swipe?.dir === dir;
+    const go = this.lookout.read({ dir, fresh, again, reread, swiped, from: this.reading(time), mine, flipped, lifts: this.back > 0 }, p, this.base, time, this.pace, this.free ?? (() => true), w);
+    if (go.turn) this.swing(go.turn, time, go.itself);
+    if (!mine) this.glance = this.lookout.lean * QUARTER;
+    return go.dir;
   }
 
   /**
@@ -1225,7 +1282,8 @@ function scenery(b: Batch, w: World): void {
     const x = k % w.w, y = Math.floor(k / w.w), tile = w.tiles[k];
     if (!solid(k)) b.flat(x, y, 0, 1, 1, FLOOR + ((x + y) & 1));
     if (solid(k)) {
-      const mask = +!solid(k - w.w) + 2 * +!solid(k + 1) + 4 * +!solid(k + w.w) + 8 * +!solid(k - 1);
+      // (the outer wall's outside is drawn too: Lookout's camera can look over it from there)
+      const mask = +!solid(k - w.w) + 2 * +!(x < w.w - 1 && solid(k + 1)) + 4 * +!solid(k + w.w) + 8 * +!(x > 0 && solid(k - 1));
       b.box(x, y, 0, 1, 1, 1, WHITE_INK, tile === HARD ? WALL : BRICK + softVariant(x, y), mask);
     } else if (tile === TNT) b.box(x, y, 0, 0.8, 0.8, 0.88, WHITE_INK, BARREL);
   }
@@ -1450,6 +1508,13 @@ export class FirstPerson {
   /** where the picture is drawn from: the eye, or behind and above it (Behind) */
   private cam = { x: 0, y: 0, z: 0 };
   private chasing = false;
+  /** Rear view (the owner's ask, 1 January 2027: "turn my head 180 degrees without actually moving my direction just as
+   * a viewer"): while it is on the picture looks behind, in every control style. Only the picture: the steering, and so
+   * the pad, the robot and a throw, go by the way ahead as before. */
+  rear = false;
+  /** how far round the picture has turned for it (radians), and when last drawn */
+  private behind = 0;
+  private behindAt = 0;
   /** Every other robot and every bomb glides between the rules' ticks as the eye does (Follow), by a key of its own,
    * so they move as evenly as the view; each remembers the frame it was last drawn, to forget the gone. */
   /** watching someone else: who (-2 the angel's ring, -1 nobody), the angle drawn, and when last drawn */
@@ -1540,6 +1605,10 @@ export class FirstPerson {
       this.angle = this.steering.angle(time, prefs.turnSpeed);
       this.watched = -1;
     }
+    const behind = this.rear && p === me && !angel ? Math.PI : 0, since = Math.max(0, Math.min(0.1, time - this.behindAt));
+    this.behind = prefs.calm ? behind : behind + (this.behind - behind) * Math.exp(-since / REAR_EASE);
+    this.behindAt = time;
+    this.angle += this.behind;
     this.cos = Math.cos(this.angle);
     this.sin = Math.sin(this.angle);
     // Behind (the owner's ask, 14 December 2026: a camera further back, to see more of the arena): the eye moves back
@@ -1549,9 +1618,19 @@ export class FirstPerson {
     cam.x = Math.min(w.w - 1.5, Math.max(0.5, this.eye.x - this.sin * back));
     cam.y = Math.min(w.h - 1.5, Math.max(0.5, this.eye.y + this.cos * back));
     cam.z = this.eye.z + (back ? CHASE_RISE + back * CHASE_CLIMB : 0);
-    const { x, y, z } = cam;
-    this.tilt = cameraTilt(z, prefs.lookDown);
+    this.tilt = cameraTilt(cam.z, prefs.lookDown);
     this.lens = 1 / Math.tan(prefs.fov * Math.PI / 360);
+    if (back && p === me && prefs.fpStyle === 'lookout') {
+      // Lookout: pulled up while the robot isn't going where you look, and over the outer wall rather than stopped by it
+      const { x, y } = this.eye, out = (d: number, at: number, size: number): number => (d ? ((d > 0 ? size - 1.5 : 0.5) - at) / d : Infinity);
+      const gap = Math.max(0.3, Math.min(out(-this.sin, x, w.w), out(this.cos, y, w.h)));
+      const at = pullUp({ back, z: cam.z, tilt: this.tilt }, this.steering.rise, this.eye.z, Math.atan(height / (width * this.lens)), gap);
+      cam.x = x - this.sin * at.back;
+      cam.y = y + this.cos * at.back;
+      cam.z = at.z;
+      this.tilt = at.tilt;
+    }
+    const { x, y, z } = cam;
     g.viewport(0, 0, g.drawingBufferWidth, g.drawingBufferHeight);
     g.uniform3f(this.loc.eye, x, y, z);
     g.uniform4f(this.loc.axes, this.cos, this.sin, Math.cos(this.tilt), Math.sin(this.tilt));
@@ -1834,13 +1913,19 @@ export class FirstPerson {
     }
     c.restore();
     c.fillStyle = '#ffd483'; c.fillRect(x0 - 2, 28, 4, 2);
-    c.strokeStyle = '#ffffffc0'; c.lineWidth = 1.4;
-    c.beginPath();
-    for (const s of [-1,1]) {
-      c.moveTo(x0 + s * 3, y0); c.lineTo(x0 + s * 8, y0);
-      c.moveTo(x0, y0 + s * 3); c.lineTo(x0, y0 + s * 8);
+    if (this.behind > 1) {
+      // looking behind: say so, with no crosshair (a throw still goes the way ahead)
+      plate(x0 - 38, 34, 76, 20);
+      text('Rear view', x0, 45, '#ffd483');
+    } else {
+      c.strokeStyle = '#ffffffc0'; c.lineWidth = 1.4;
+      c.beginPath();
+      for (const s of [-1,1]) {
+        c.moveTo(x0 + s * 3, y0); c.lineTo(x0 + s * 8, y0);
+        c.moveTo(x0, y0 + s * 3); c.lineTo(x0, y0 + s * 8);
+      }
+      c.stroke();
     }
-    c.stroke();
     // The small elbow shows the queued input, never the contents of a hidden lane.
     if (prefs.fpStyle === 'astra' && me.alive && this.steering.astra.pending) {
       c.save();

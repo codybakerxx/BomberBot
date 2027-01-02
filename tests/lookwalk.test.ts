@@ -18,7 +18,7 @@ const close = (a: number, b: number, by: number, why = ''): void => assert.ok(Ma
 
 {
   const mine = ['look90', 'looksmart', 'lookblocks', 'lookrival'] as const;
-  assert.deepEqual(FP_STYLE_IDS.slice(-4), mine, 'next to each other, last in the list');
+  assert.deepEqual(FP_STYLE_IDS.slice(-5), [...mine, 'lookout'], 'next to each other, with Lookout after them last in the list');
   assert.equal(FP_STYLE_NAMES.length, FP_STYLE_IDS.length);
   assert.equal(new Set(FP_STYLE_NAMES).size, FP_STYLE_NAMES.length, 'every style has a name of its own');
   for (const id of mine) assert.equal(readPrefs({ fpStyle: id }).fpStyle, id, 'saved by its id');

@@ -13,7 +13,7 @@
 import { createWorld, step, ticksLeft, wireSpot, inRound, stageStarts, World, PlayerInput, type Player, Dir, TICK_HZ, DEATH_TICKS, type GameEvent, tileAt, FLOOR, DX, DY } from './sim';
 import { Bot, BotLevel, BOT_LEVELS, LEVELS, createBot, botInput, createDecoyBrains, decoyInputs } from './bot';
 import { COLORS, NOBODY, botName, colorById, drawAngels, drawBarrel, drawFloor, drawSignalIcon, drawGround, drawHead, drawItemTile, drawStatic, drawDynamic, drawGhosts, drawWireIcon, drawZombieIcon, groundKey, setMap, setOrangeFire, warmRound, warmSprites } from './render';
-import { FirstPerson, looksAndWalks, movesAsTopDown } from './firstperson';
+import { FirstPerson, looksAndWalks, movesAsTopDown, swipesArena } from './firstperson';
 import { ArenaSwipe, type Swiped } from './lookwalk';
 import { drawBeltIcon } from './factory';
 import { Input, PadReader, pilotAim, typing } from './input';
@@ -22,7 +22,7 @@ import { initAudio, preview, setSound, sfx, wakeAudio } from './audio';
 import { createLobby, LobbyHost, type LobbyPage } from './lobby';
 import { readDance, type DanceId } from './dances';
 import { createPadNav } from './padnav';
-import { PAD } from './bindings';
+import { keyAction, PAD } from './bindings';
 import { createRemap } from './remap';
 import { CAMERA, FP_STYLE_IDS, FP_STYLE_NAMES, LANE_PULL_NAMES, CpuSlot, Guest, ITEM_NAMES, MatchSetup, Prefs, SHARPNESS, SOUND_GROUPS, SOUND_NAMES, TEAMS, arenaOf, arenaSize, clockText, defaultPrefs, defaultSetup, load, readPrefs, readSetup, rollCpus, rollRules, save, wearsCrown, wholeTile, worldConfig } from './setup';
 import { BOMB_ICON, Opt, answerConfirm, choice, confirmFirst, confirmOpen, group, closeInfo, heading, infoOpen, mount, note, slider, toggle, wireConfirm, wireFlash } from './ui';
@@ -54,6 +54,8 @@ eyes.addEventListener('webglcontextrestored', () => {
 });
 /** the invisible area over the arena that a drag looks round with in first person (see `wireLook`) */
 const lookZone = $('look');
+/** the small button over it that looks behind while it is held (Rear view: see `wireRear`) */
+const rearBtn = $('rearBtn');
 const staticLayer = document.createElement('canvas');
 /**
  * The floor and solid blocks (staticLayer) with the blocks' shadows and the breakable blocks on them: the
@@ -464,6 +466,11 @@ function layout(): void {
   const top = onPixel(stacked ? topBar + infoRow : (H - ch) / 2);
   canvas.style.top = `${top}px`;
   if (first) sizeEyes();
+  // Rear view's button goes in the arena's corner (sideways, clear of A where its column laps over the arena)
+  const column = stacked ? 0 : Math.max(150, (W - cw) / 2) - 6;
+  rearBtn.style.setProperty('--arena-left', `${Math.max(left, column)}px`);
+  rearBtn.style.setProperty('--arena-right', `${Math.min(left + cw, W - column)}px`);
+  rearBtn.style.setProperty('--arena-foot', `${top + ch}px`);
   // the ghost layer: over the arena and everything above it, on the same pixels as the arena
   ghostTop = Math.round(top * dpr);
   ghosts.width = canvas.width;
@@ -838,9 +845,10 @@ function localInput(p: Player): PlayerInput {
   fp.steering.setStyle(prefs.fpStyle);
   fp.steering.joy = input.joystick(prefs.fpStyle === 'astra');
   fp.steering.swipe = input.padSwipe();
-  if (input.takeDoubleTap() && (movesAsTopDown(prefs.fpStyle) || looksAndWalks(prefs.fpStyle))) fp.steering.turnRound = true;
+  if (input.takeDoubleTap() && (movesAsTopDown(prefs.fpStyle) || looksAndWalks(prefs.fpStyle) || prefs.fpStyle === 'lookout')) fp.steering.turnRound = true;
   fp.steering.strokes = input.pad.strokes;
   fp.steering.bends = input.pad.bends;
+  fp.steering.brisk = input.pad.brisk;
   fp.steering.half = (prefs.fov * Math.PI) / 360;
   fp.steering.back = prefs.chase ? prefs.chaseBack / 100 : 0;
   fp.steering.pull = prefs.lanePull;
@@ -903,7 +911,7 @@ function wireLook(): void {
     fp.steering.grab(true); // (a round may have begun with the finger already down)
     const box = lookZone.getBoundingClientRect();
     const now = performance.now();
-    if (prefs.fpStyle === 'look90') {
+    if (swipesArena(prefs.fpStyle)) {
       swiped(swiping.move(e.clientX, e.clientY, now, turnPerPx() / (Math.PI / 2), fp.steering.quarter), now);
       return;
     }
@@ -927,7 +935,7 @@ function wireLook(): void {
     id = -1;
     const now = performance.now();
     const steering = fpLive()?.steering;
-    if (steering && prefs.fpStyle === 'look90') swiped(swiping.up(now, turnPerPx() / (Math.PI / 2), steering.quarter), now);
+    if (steering && swipesArena(prefs.fpStyle)) swiped(swiping.up(now, turnPerPx() / (Math.PI / 2), steering.quarter), now);
     first?.steering.grab(false);
   };
   const end = (e: PointerEvent): void => {
@@ -982,20 +990,74 @@ function wireLook(): void {
 }
 wireLook();
 
+/**
+ * Rear view (the owner's ask, 1 January 2027): in first person and Behind, a small round button over the arena turns
+ * the picture to look behind for as long as it is held (at least REAR_TAP, so a quick tap is a glance). R on a keyboard
+ * and a controller's right stick pulled down do the same. Only the picture turns: where the robot goes and how the pad
+ * is read stay as they are. Off until it is switched on (View: on Match, and in Settings › Controls).
+ */
+const REAR_TAP = 700; // ms
+let rearFinger = -1;
+let rearKey = false;
+let rearStick = false;
+let rearUntil = 0;
+function rearNow(): boolean {
+  return prefs.rearView && mode === 'playing' && (rearFinger !== -1 || rearKey || rearStick || performance.now() < rearUntil);
+}
+function wireRear(): void {
+  rearBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    rearFinger = e.pointerId;
+    rearUntil = performance.now() + REAR_TAP;
+    try {
+      rearBtn.setPointerCapture(e.pointerId);
+    } catch {
+      /* capture is a nicety */
+    }
+    initAudio();
+  });
+  const up = (e: PointerEvent): void => {
+    if (e.pointerId === rearFinger) rearFinger = -1;
+  };
+  rearBtn.addEventListener('pointerup', up);
+  rearBtn.addEventListener('pointercancel', up);
+  rearBtn.addEventListener('lostpointercapture', up);
+  rearBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+  // (the only finger on the screen is somewhere else: the one on the button was lifted unheard)
+  window.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1 && !rearBtn.contains(e.target as Node)) rearFinger = -1;
+  }, { capture: true, passive: true });
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyR' || e.repeat || mode !== 'playing' || e.ctrlKey || e.metaKey || typing(e) || keyAction(prefs.keys, e.code)) return;
+    rearKey = true;
+    rearUntil = performance.now() + REAR_TAP;
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'KeyR') rearKey = false;
+  });
+  window.addEventListener('blur', () => (rearKey = false));
+}
+wireRear();
+
 /** A controller's right stick and shoulder buttons in first person: once a frame. */
 let stickTurned = false;
 function lookPad(): void {
+  rearStick = false;
   const fp = fpLive();
   if (!fp) return;
   fp.steering.stick = 0;
   const r = input.mine();
   if (mode !== 'playing' || !r) return;
+  if (prefs.rearView && r.ry > 0.6 && r.ry > Math.abs(r.rx)) {
+    rearStick = true;
+    return;
+  }
   const now = performance.now() / 1000;
   const free = (b: number): boolean => !Object.values(prefs.padKeys).some((list) => list.includes(b)); // (not given to an action)
   if (free(PAD.LB) && r.pressed(PAD.LB)) fp.steering.turn(-1, now);
   if (free(PAD.RB) && r.pressed(PAD.RB)) fp.steering.turn(1, now);
   const x = r.rx;
-  if (prefs.fpStyle === 'swipe' || prefs.fpStyle === 'look90') {
+  if (prefs.fpStyle === 'swipe' || swipesArena(prefs.fpStyle)) {
     if (!stickTurned && Math.abs(x) > 0.75) {
       fp.steering.turn(Math.sign(x), now);
       stickTurned = true;
@@ -1086,6 +1148,7 @@ function render(time: number): void {
     const scale = density();
     gctx.setTransform(scale, 0, 0, scale, 0, ghostTop);
     try {
+      first.rear = rearNow();
       first.frame(w, w.players[myIdx()], setup.map, prefs, time, gctx, canvas.width / scale, canvas.height / scale, scoreName, crowned);
       if (eyes.style.transform !== canvas.style.transform) eyes.style.transform = canvas.style.transform;
       drewEyes = ghostsShown = true;
@@ -1097,6 +1160,12 @@ function render(time: number): void {
   if (eyes.hidden === drewEyes) eyes.hidden = !drewEyes;
   const looking = drewEyes && mode === 'playing';
   if (lookZone.hidden === looking) lookZone.hidden = !looking;
+  const rearShown = looking && prefs.rearView && w.players[myIdx()].alive;
+  if (rearBtn.hidden === rearShown) {
+    rearBtn.hidden = !rearShown;
+    rearFinger = -1;
+  }
+  if (rearShown && rearBtn.classList.contains('on') !== rearNow()) rearBtn.classList.toggle('on', rearNow());
   if (!drewEyes) drawOverhead(w, time);
   // (a laptop in hand: flying it is seen from above, so the robots' pictures for that are made meanwhile)
   else if (w.players[myIdx()].laptop) warmSprites(ctx, w, T, 3);
@@ -2279,6 +2348,7 @@ const STYLE_HELP: Record<(typeof FP_STYLE_IDS)[number], string> = {
   looksmart: 'Your robot sets off at once, whichever way you swipe the pad, and the view turns with it at every corner. Down backs up. In a corridor, left or right turns you round; a double tap does anywhere. Drag the arena to look: the view is yours while your finger is on it.',
   lookblocks: 'Your robot sets off at once, whichever way you swipe the pad, and the view stays as it is. Once you have walked two blocks one way, backwards too, the view turns to face that way. In a corridor, left or right turns you round; a double tap does anywhere. Drag the arena to look.',
   lookrival: 'The view turns by itself to face the nearest enemy. Your robot sets off at once, whichever way you swipe the pad, and keeps going that way until you swipe again, however the view turns. Drag the arena to look somewhere else: a moment after you let go, it goes back to the enemy.',
+  lookout: 'Swipe as in top down: your robot goes that way at once, and the camera turns with it at corners. Down backs away with the camera forward: in Behind it also watches your bomb, and lifts so you see behind you. Down again, quickly, and it turns to face the way you run. Between two blocks, left or right spins you round, running. Swipe the arena to turn 90°: running ahead you go that way, backing away you only look.',
 };
 /** What each lane pull does, for its info pop-up (the order of LANE_PULL_NAMES). */
 const PULL_HELP = [
@@ -2352,6 +2422,8 @@ function viewOptions(inMatch: boolean): Opt {
   if (!inMatch) rows.push(
     toggle({ label: 'Mini-map', hint: 'A small map of the arena in the corner, north up.', get: () => prefs.miniMap, set: v => { prefs.miniMap = v; change(); } }),
     toggle({ label: 'Rival arrows', hint: 'Arrows at the edge of the screen point to rivals you cannot see.', get: () => prefs.rivalArrows, set: v => { prefs.rivalArrows = v; change(); } }),
+    // (the owner's ask, 1 January 2027)
+    toggle({ label: 'Rear view button', hint: 'A small button on the arena. Hold it to look behind you, let go to look ahead again. Your robot keeps going the way it was. A quick tap is a glance. Key: R. Controller: the right stick pulled down.', get: () => prefs.rearView, set: v => { prefs.rearView = v; change(); } }),
   );
   const el = document.createElement('div');
   el.className = 'view-controls';

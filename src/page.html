@@ -109,6 +109,13 @@
   #eyes { position: fixed; pointer-events: none; background: var(--void); }
   #look { position: fixed; touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; }
   #look[hidden] { display: none; }
+  /* Rear view (the owner's ask, 1 January 2027): a small button over the arena, in its corner nearest A and B (layout()
+     says where the arena is). On the other side, for a right steering thumb, it sits over what you carry. */
+  #rearBtn { position: fixed; left: calc(var(--arena-right, 100vw) - 52px); top: calc(var(--arena-foot, 50vh) - 52px); width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border-radius: 50%; color: #e9f1ff; background: rgba(8, 14, 30, 0.66); border: 1.5px solid rgba(190, 213, 255, 0.5); touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  #rearBtn[hidden] { display: none; }
+  #rearBtn.on { color: #1b1405; background: #ffc56a; border-color: #ffe2b0; }
+  #rearBtn svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  body.righty #rearBtn { left: calc(var(--arena-left, 0px) + 8px); top: calc(var(--arena-foot, 50vh) - 90px); }
   html.booting #eyes, html.booting #cv, html.booting #score, html.booting #ghosts { display: none !important; }
   /* the round timer. layout() in main.ts sets `left` to the middle of the screen (upright) or of the side column (sideways). */
   #timer {
@@ -1283,6 +1290,8 @@
 <canvas id="eyes" aria-label="First person arena" hidden></canvas>
 <!-- first person: an invisible area over the arena, dragged to look round (wireLook in main.ts) -->
 <div id="look" hidden></div>
+<!-- Rear view: held, first person looks behind (a car's mirror) -->
+<button id="rearBtn" type="button" tabindex="-1" aria-label="Rear view: hold to look behind you" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="8" width="20" height="10.5" rx="4.6"/><path d="M12 8V4.6M9 4.6h6M7.6 15l3.4-3.4M11.6 15.2l2.2-2.2"/></svg></button>
 <div id="timer" role="timer" aria-label="Time left in the round">1:30</div>
 <canvas id="score" role="img" aria-label="Rounds won"></canvas>
 <button id="menuBtn" type="button" aria-label="Menu (hold for quick settings)"><i></i></button>

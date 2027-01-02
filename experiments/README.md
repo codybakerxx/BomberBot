@@ -24,6 +24,9 @@ npx tsx experiments/zombie-matches.ts normal
 npx tsx experiments/smart-turn.ts
 npx tsx experiments/look-mixes.ts finger
 npx tsx experiments/look-mixes.ts rounds
+npx tsx experiments/lookout.ts
+npx tsx experiments/lookout.ts corners
+SPEED=4 SLOPPY=1 npx tsx experiments/lookout.ts
 ```
 
 The "current" columns use the live code in `src/`, so they change whenever the controls change. The "previous" columns use a frozen copy of the older logic kept in `previous-build.ts`.
@@ -247,7 +250,7 @@ These are reproducible input timings. Only playing on a phone can answer whether
 
 ## `look-mixes.ts`: Drag to look (90° swipes) and the three mixes with smart
 
-First person's four newest styles (1 January 2027, the owner's ask).
+Four of first person's styles (1 January 2027, the owner's ask).
 
 `finger`: a made-up finger swipes across a 390 px wide arena in Drag to look (90° swipes). Every level swipe from 16 px in 0.06 s, or from 40 px at any speed, to 300 px ends exactly 90° round; 12 px, or 32 px taken slowly, goes back. A swipe of 90 px is settled 50 ms in when it takes 0.12 s, and 150 ms in when it takes 0.3 s, before the finger lifts. A slow drag (140 px in 0.9 s) follows the finger and goes on to 90° when let go. Steeper than about 50°, a quick one turns round.
 
@@ -260,8 +263,39 @@ First person's four newest styles (1 January 2027, the owner's ask).
 | Drag + smart | 51 | 5,263° | 38% | 9.8% |
 | Drag + smart (2 blocks) | 11 | 896° | 54% | 0.8% |
 | Drag + smart (nearest enemy) | 9 | 981° | 88% | 0.1% |
+| Lookout | 60 | 4,359° | 42% | 5.7% |
 
-The last column is not a mark for Smart and Drag + smart: their view turns the moment the robot takes a corner, and someone used to that presses for the view to come, which this made-up player does not. For the other two it is the one to watch, since there the view turns without being asked: reading a press from the picture as it was (`REACT` in firstperson.ts) brought it down from 2.3% and 2.7%. How any of them feels can only be found on a phone.
+The last column is not a mark for Smart, Drag + smart and Lookout: their view turns the moment the robot takes a corner (or just before), and someone used to that presses for the view to come, which this made-up player does not. For the other two it is the one to watch, since there the view turns without being asked: reading a press from the picture as it was (`REACT` in firstperson.ts) brought it down from 2.3% and 2.7%. How any of them feels can only be found on a phone.
+
+## `lookout.ts`: Lookout against top down
+
+First person's newest style (1 January 2027; the owner's ask: as easy as the top-down game). The same bomb drills in top down and in the styles he likes best. A robot stands facing a brick in an arena with half its bricks gone, drops a bomb (two blocks' reach) and either hides in the nearest safe place and comes back to where the brick was (WATCH), or runs off to somewhere at least seven blocks away (LEAVE). A made-up player knows the way, swipes the real pad 0.3 s before each turn, and has only the picture of 0.15 s before to go by. Gone wrong, he notices 0.3 s later, lifts his thumb and swipes again.
+
+`corners`: what a single swipe does.
+
+| | Standing, a side moves the robot after | Down after | The view as it turns into a lane | That lane is in the picture |
+|---|---|---|---|---|
+| Top down | 50 ms | 50 ms | | already |
+| Auto, Smart | 283 ms | 50 ms | 0° | 150 ms after |
+| Drag + smart | 50 ms | 50 ms | 0° | 150 ms after |
+| Drag to look (90° swipes) | 50 ms | 50 ms | 0° | 233 ms after |
+| Lookout | 50 ms | 50 ms | 56° | already |
+
+WATCH, 311 drills at the starting speed:
+
+| | Seconds | Wrong turns a drill | The view turned | Running where it cannot see | Bomb in the picture | Blast seen |
+|---|---|---|---|---|---|---|
+| Top down | 2.13 | 0.00 | 0° | 0% | 100% | 100% |
+| Auto, Smart | 2.24 | 0.07 | 161° | 35% | 36% | 13% |
+| Drag + smart | 2.13 | 0.00 | 161° | 37% | 36% | 13% |
+| Drag to look (90° swipes) | 2.13 | 0.00 | 0° | 39% | 82% | 78% |
+| Lookout | 2.13 | 0.00 | 46° | 19% | 80% | 78% |
+
+LEAVE, 139 drills: top down 2.87 s, Auto 3.39, Smart 3.60, Drag + smart 2.92, 90° swipes 2.87, Lookout 2.87; running where it cannot see 0%, 31%, 21%, 21%, 58% and 8%.
+
+`SPEED=4 SLOPPY=1`: four speed power-ups, and swipes up to 0.12 s early or late, 20° off and of any length. Wrong turns a drill, hiding and running off: top down 0.08 and 0.09, Auto 0.15 and 0.96, Smart 0.16 and 1.06, Drag + smart 0.23 and 0.93, 90° swipes 0.08 and 0.09, Lookout 0.08 and 0.17. Auto and Smart lose most of theirs to a second swipe the same way, which they ignore until the thumb lifts. Lookout made 0.26 and 0.48 until it learned to read a quick second swipe by either picture (`BOTH_WAYS`). `SEES=0.25` is a slower player and `PREDICTS=1` one who always swipes for the picture to come: Lookout makes 0.09 and 0.38 with the first, 0.13 and 0.26 with the second.
+
+The players are made up, and nobody gets dizzy in a script. Whether it feels as easy as top down can only be found on a phone.
 
 ## `previous-build.ts`
 

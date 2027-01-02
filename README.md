@@ -17,7 +17,7 @@ Open **Match › View** to switch between **Top down** (default), **First person
 
 Try **Astra move 1** under **Match › Controls** in First person or Behind. Hold forward through bends, lean to pick the next turn, then straighten when you see the gold arrow. Pull back to turn around and run.
 
-Newest to try there: **Drag to look (90° swipes)** and three called **Drag + smart**, where your robot walks whichever way you swipe and the view turns by itself: at corners, after two blocks, or to face the nearest enemy.
+Newest to try there: **Lookout**, made to feel as easy as top down. Every swipe moves you at once, the camera turns with you at corners, and when you back away from a bomb it keeps watching it and lifts so you can see behind you. **Rear view button** (also under View) adds a small button that looks behind you while you hold it. Before it came **Drag to look (90° swipes)** and three called **Drag + smart**.
 
 Working today:
 
@@ -113,6 +113,7 @@ src/
   firstperson.ts  First person and Behind cameras, input translation and WebGL drawing
   astra.ts      optional one-thumb steering and branch selection
   lookwalk.ts   90° swipes on the arena, blocks walked one way, facing the nearest enemy
+  lookout.ts    the control style Lookout: when the view turns, when it waits, and its camera
   modelBatch.ts   shared WebGL drawing for robot3d.ts and bomb3d.ts
   bomb.ts       shared fuse timing and rope curves for bombArt.ts and bomb3d.ts
   items.ts      all 14 item icons

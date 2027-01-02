@@ -28,6 +28,7 @@ import './friends.test';
 import './firstperson.test';
 import './astra.test';
 import './lookwalk.test';
+import './lookout.test';
 import './art.test';
 import './audio.test';
 import './page.test';

@@ -78,7 +78,7 @@ On **Match**, under the map, or in **Settings › Controls › First person**, u
 | Setting | Range | Starts at |
 |---|---|---|
 | View | Top down, First person (test) or Behind (test): first person from behind and above your robot, which is drawn | Top down |
-| Controls | the twelve styles below | Turn as you walk |
+| Controls | the thirteen styles below | Turn as you walk |
 | Lane pull | Off, Settle, Finish the turn, Gentle magnet, Firm magnet, Magnet + finish, Notch, Smart magnet, Catch (Turn as you walk only) | Off |
 | Camera back | 60% to 320% of a block behind (Behind only) | 160% |
 | Eye height | 85% to 200% of a block | 104% |
@@ -87,10 +87,11 @@ On **Match**, under the map, or in **Settings › Controls › First person**, u
 | Turn speed | 50% to 200% | 100% |
 | Mini-map | Off or on, north up | Off |
 | Rival arrows | Off or on | On |
+| Rear view button | Off or on: a small button over the arena that looks behind you while you hold it ([below](#rear-view-the-owners-ask-1-january-2027)) | Off |
 
 ### Control styles (the owner's ask, 13 December 2026)
 
-The first version only had tank turns and felt clunky, so there are twelve to test (the last four since 1 January 2027, asked for with Behind in mind; they are in the one list, so First person has them too). Every style keeps the usual pad, keys, D-pad and stick, and every one has an invisible look area over the arena picture: drag across it to look left and right.
+The first version only had tank turns and felt clunky, so there are thirteen to test (the last five since 1 January 2027, asked for with Behind in mind; they are in the one list, so First person has them too). Every style keeps the usual pad, keys, D-pad and stick, and every one has an invisible look area over the arena picture: drag across it to look left and right.
 
 | Style | Walking | Turning |
 |---|---|---|
@@ -107,9 +108,10 @@ The first version only had tank turns and felt clunky, so there are twelve to te
 | Drag + smart | Your robot sets off at once, whichever way you swipe the pad, as in Drag to look (Turn as you walk (smart) turns on the spot first). Running, it takes the next opening on that side. | The view turns with the robot as it goes off to a side. Down backs up, still looking ahead. Where a side is shut, as Smart: a corridor turns you round, anywhere else a quarter turn to face it. |
 | Drag + smart (2 blocks) | As Drag + smart. | The view stays as it is until you have walked two blocks one way, then turns to face that way; backing up too, when it turns round. In a corridor, left or right turns you round. |
 | Drag + smart (nearest enemy) | As Drag + smart. | The view turns by itself to face the nearest enemy, and leans a little further their way when it has to, so they stay in the picture. |
+| Lookout | Your robot sets off at once, whichever way you swipe, as in top down. Down backs away. | The view turns with you at a corner, setting off a moment before it. Backing away it stays forward, watching your bomb, and Behind's camera lifts. Swipe the way you are already running again and it turns to face it. Between two blocks, left or right spins you round, running. See [Lookout](#lookout-the-owners-ask-1-january-2027). |
 
-- Keyboard: **Q** and **E** turn a quarter turn left and right in every style.
-- Controller: the right stick looks left and right (in Swipe to turn and Drag to look (90° swipes) a flick of it turns), **LB** and **RB** turn a quarter turn unless they are given to an action.
+- Keyboard: **Q** and **E** turn a quarter turn left and right in every style. With the rear view button on, **R** looks behind while it is held.
+- Controller: the right stick looks left and right (in Swipe to turn, Drag to look (90° swipes) and Lookout a flick of it turns), **LB** and **RB** turn a quarter turn unless they are given to an action. With the rear view button on, the right stick pulled down looks behind.
 - A scrambler reverses the directions as usual; in the styles that turn, it also swaps left and right turns.
 - Tank turns, Zones (joystick) and Map directions were removed at the owner's ask, 15 December 2026.
 - A places a bomb. B keeps its usual jobs. A carried bomb goes along the lane the camera faces, even if the turn is still finishing on screen. When you turn without walking, throwing can take a small step. The rules set the robot's facing from a walk request immediately before they throw.
@@ -139,6 +141,52 @@ What the three Drag + smart styles share:
 | It leans | as far as keeps them within 60% of the way to the edge of the picture, at most 30° |
 
 Over the same 40 rounds, walked by a Normal CPU player (`experiments/look-mixes.ts`), the view swung 58 times a minute in Turn as you walk (smart), 51 in Drag + smart, 11 in the 2 blocks style and 9 facing the nearest enemy, who was in the picture 88% of the time (39% in Smart). Claude's numbers, to be tried on the owner's phone.
+
+### Lookout (the owner's ask, 1 January 2027)
+
+The owner had tried the four new styles and wrote that they "didn't feel right either": he needs "something that feels just as easy and good as the base game for first person view". Auto and smart in Behind feel the best, quick 90° looks feel good, and after a bomb he sometimes wants to face the way he runs and at other times wants the camera to stay forward. Lookout is Claude's answer. The swipe chooses, and nothing makes you wait.
+
+- **Every swipe moves you at once**, whichever way it goes, as in top down. (Auto and smart turn on the spot first.)
+- **At a corner the view turns with you, and starts a moment before you get there**, so you look down the new lane as you turn into it. From the swipe until then it leans a little that way: the swipe was heard.
+- **Swipe down and you back away with the camera forward.** From a bomb it keeps watching the bomb round the corner too, so you see the blast and what it leaves, and the way back is the same swipes as in top down. It follows you again once you go forward, or run on further than a hiding place. (That is Behind, whose camera can look over the blocks. In First person, at eye level, the view turns with you at that corner.)
+- **Swipe down again, quickly, and the camera comes round to face the way you run.** You never stop. The same goes for any way you are already running.
+- **Between two blocks, left or right spins you round and you run.** So where most bombs go down, one swipe chooses: down to watch, a side to turn and go. A side with an opening to take still takes it.
+- **While you are not going where you look, Behind's camera lifts** and looks further down, so you see about two blocks behind you and into the lanes either side. Running ahead it comes back down.
+- **Two quick swipes are understood however you think of them.** "Left, then up" (by the picture you are looking at) and "left, then right" (by the one to come) both take the next opening up the screen. A quick zigzag round a pillar hardly moves the camera.
+- **Swipe the arena** to turn 90°, or up or down to turn round, as in Drag to look (90° swipes). Running ahead you go where you look; backing away you run on and only look. A double tap on the pad turns the view round where you stand.
+
+| What | Number |
+|---|---|
+| The view sets off before a corner | 0.14 s (at Turn speed 100%), so it is half way round as the robot turns |
+| The lean until then | 10° |
+| The same way again counts as "face it" | within 0.45 s, or a brisk second swipe (0.3 px a ms or faster) from a thumb that never lifted: one creeping on does nothing. More of the same in a hurry changes nothing |
+| A bomb being watched | up to 5.5 blocks ahead, 1.5 to either side |
+| Further than a hiding place | 1.8 blocks sideways on end: then the view follows, on the softer spring |
+| The camera lifts | from 0.1 to 1.1 blocks backed away: 0.7 of a block further back, 3 blocks over the eye, looking about 50° down. It comes down half a block after you go forward again, or 0.6 s after you stop with no bomb to watch |
+| Beside the outer wall | the camera goes over it, up to 1.6 blocks out, and looks down past it (the older styles stop at the wall, on top of your robot) |
+| Two swipes read either way | when the second comes within 0.35 s of the view setting off. Swipes only: on keys and a controller, up after left means run on |
+| A zigzag the view does not follow | the next opening within 2.3 blocks leads back the way you were looking |
+
+Made-up players did the same bomb drills in each style, on the real swipe pad (`experiments/lookout.ts`, 311 drills to hide and come back, 139 to run off):
+
+| | Top down | Auto | Smart | Lookout |
+|---|---|---|---|---|
+| Hide and come back | 2.13 s | 2.24 s | 2.24 s | 2.13 s |
+| Your bomb in the picture | 100% | 36% | 36% | 80% |
+| The blast seen | 100% | 13% | 13% | 78% |
+| Run off seven blocks | 2.87 s | 3.39 s | 3.60 s | 2.87 s |
+| Running where you cannot see | 0% | 31% | 21% | 8% |
+| With four speed power-ups and sloppy thumbs, wrong turns a drill (hide, run off) | 0.08, 0.09 | 0.15, 0.96 | 0.16, 1.06 | 0.08, 0.17 |
+
+They show that it does what it is meant to, not how it feels. All the numbers are Claude's, to be tried on the owner's phone.
+
+### Rear view (the owner's ask, 1 January 2027)
+
+"A small rear view button to turn my head 180 degrees without actually moving my direction, just as a viewer." Switch on **Rear view button** under **View** (on Match, or in Settings › Controls › First person). A small round button with a car's mirror on it then sits in the corner of the arena nearest A and B, in First person and Behind, with every control style.
+
+- **Hold it** to look behind you; let go to look ahead again. A **quick tap** is a glance of 0.7 s.
+- Only the picture turns. Your robot keeps going, the pad is read as before, and a throw still goes ahead. The picture says **Rear view** while it is turned.
+- On a keyboard, hold **R**. On a controller, pull the right stick down.
 
 ### Astra move 1
 

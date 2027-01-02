@@ -3,6 +3,7 @@ CHROME can point at a local Chrome. URL=http://127.0.0.1:8787/ adds a two-page r
 Set CHAINS=1 to also time repeated chain reactions at 1x and 3x pixel density.
 Set ASTRA=1 to play all map and size combinations with Astra move 1.
 """
+import json
 import os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -89,11 +90,13 @@ def controls(browser):
     """A quarter-turn pad gesture, the two action buttons and the temporary camera changes."""
     page = phone(browser)
     # These gestures always exercise Turn as you walk (auto).
-    page.add_init_script("if (!localStorage.prefs) localStorage.prefs=JSON.stringify({fpStyle:'auto'});")
+    # (Chrome now and then forgets what a page opened as a file has saved when it is reloaded: window.name does not)
+    page.add_init_script("if (!localStorage.prefs) localStorage.prefs=window.name || JSON.stringify({fpStyle:'auto'});")
     page.goto(PAGE)
     page.tap("#titleLocal")
     page.tap("#pgMatch")
     switch(page, "#viewOpts")
+    page.evaluate("window.name = localStorage.prefs")
     page.reload()
     page.tap("#titleLocal")
     page.tap("#pgMatch")
@@ -254,6 +257,119 @@ def mixes(browser):
     print("Drag to look (90° swipes) and its three mixes ok", flush=True)
 
 
+def lookout(browser):
+    """Lookout in Behind, with a thumb on the pad: backing off from a bomb, hiding, the same way again, between two
+    blocks. Then the rear view button, its key, and its switch."""
+    def room(style, **prefs):
+        page = phone(browser)
+        page.add_init_script(f"localStorage.prefs=JSON.stringify({json.dumps({'firstPerson': True, 'chase': True, 'fpStyle': style, **prefs})});"
+                             "localStorage.matchSetup=JSON.stringify({v:8,arena:'classic',map:'midnight',timerOn:false});")
+        page.goto(PAGE)
+        page.tap("#titleLocal")
+        page.tap("#pgMatch")
+        return page
+
+    def into(page, brick=False):
+        start(page)
+        page.wait_for_function("!eyes.hidden && __game.world.tick > 3")
+        page.evaluate(FINGER)
+        # looking north up a lane, a brick in front of him, and with `brick` one on either side
+        page.evaluate("""(sides) => {
+          const w = __game.world, set = (x, y) => w.tiles[y * w.w + x] = 2;
+          set(7, 2); if (sides) { set(6, 3); set(8, 3); }
+          Object.assign(bot, {x: 7, y: 3, fire: 1});
+          window.up = () => { const gl = eyes.getContext('webgl'), p = gl.getParameter(gl.CURRENT_PROGRAM); return gl.getUniform(p, gl.getUniformLocation(p, 'eye'))[2]; };
+        }""", brick)
+        for _ in range(3):
+            page.wait_for_timeout(700)
+            if page.evaluate("looks()") in (0, 1, 359):
+                break
+            page.keyboard.press("e")
+
+    page = room("lookout")
+    into(page)
+    swipe = lambda *a: page.evaluate("swipe", list(a))
+    looks = lambda way: page.wait_for_function(f"Math.abs((looks() - {way % 360} + 540) % 360 - 180) <= 2")
+    assert page.evaluate("rearBtn.hidden"), "no rear view button until it is switched on"
+    low = page.evaluate("up()")
+    page.evaluate("bot.safeTicks = 9000")  # (this browser may be slow: nobody is to be caught by the bomb)
+    page.keyboard.press("Space")
+    page.wait_for_function("__game.world.bombs.length")
+    page.evaluate("__game.world.bombs[0].fuse = 900")
+    swipe("pad", 0, 50, 90, True)
+    page.wait_for_function("bot.y > 4.6")
+    swipe("pad", -50, 0, 90, True)
+    page.wait_for_function("bot.x < 6.2")
+    page.evaluate("lift('pad')")
+    page.wait_for_function(f"up() > {low + 1.8}")
+    looks(0)
+    page.evaluate("__game.world.bombs[0].fuse = 1")
+    page.wait_for_function("!__game.world.bombs.length && !__game.world.flames.length")
+    page.wait_for_timeout(500)
+    looks(0)
+    swipe("pad", 50, 0, 90, True)
+    page.wait_for_function("bot.x > 6.6")
+    swipe("pad", 0, -50, 90, True)
+    page.wait_for_function("bot.y < 3.4 && bot.x === 7")
+    page.evaluate("lift('pad')")
+    page.wait_for_function(f"up() < {low + 0.15}")
+    # the same way again: round to face it, and he runs on
+    page.evaluate("Object.assign(bot, {x: 7, y: 3})")
+    page.evaluate("async () => { await swipe(['pad', 0, 50, 90]); await new Promise(r => setTimeout(r, 60)); await swipe(['pad', 0, 50, 90, true]); }")
+    looks(180)
+    page.wait_for_function("bot.y > 5 && bot.heading === 2")
+    page.evaluate("lift('pad')")
+    swipe("arena", 90, 4, 90)  # a quick swipe on the arena turns 90°
+    looks(270)
+    assert page.evaluate("!eyes.hidden && eyes.getContext('webgl').getError() === 0")
+    page.context.close()
+
+    page = room("lookout")
+    into(page, brick=True)
+    swipe = lambda *a: page.evaluate("swipe", list(a))
+    looks = lambda way: page.wait_for_function(f"Math.abs((looks() - {way % 360} + 540) % 360 - 180) <= 2")
+    swipe("pad", -50, 0, 90, True)  # between two blocks, a side spins him round and he runs
+    page.wait_for_function("bot.y > 4 && bot.heading === 2")
+    looks(180)
+    page.context.close()
+
+    # the rear view button, in another style too: switched on under View, held, tapped, and by its key
+    page = room("auto")
+    page.tap('#viewOpts [aria-label="Rear view button"]')
+    assert page.evaluate("JSON.parse(localStorage.prefs).rearView === true")
+    into(page)
+    swipe = lambda *a: page.evaluate("swipe", list(a))
+    looks = lambda way: page.wait_for_function(f"Math.abs((looks() - {way % 360} + 540) % 360 - 180) <= 2")
+    box = page.locator("#rearBtn").bounding_box()
+    arena = page.locator("#look").bounding_box()
+    assert 40 <= box["width"] <= 48 and box["x"] + box["width"] <= arena["x"] + arena["width"] and box["y"] + box["height"] <= arena["y"] + arena["height"]
+    swipe("pad", 0, 50, 90, True)
+    page.wait_for_function("bot.moving && bot.heading === 2")
+    hold = "(type) => rearBtn.dispatchEvent(new PointerEvent(type, {pointerId: 90, bubbles: true, cancelable: true, pointerType: 'touch'}))"
+    page.evaluate(hold, "pointerdown")
+    looks(180)
+    page.wait_for_timeout(900)
+    assert page.evaluate("bot.heading === 2 && rearBtn.classList.contains('on')"), "he goes on as he was"
+    looks(180)
+    page.evaluate(hold, "pointerup")
+    looks(0)
+    page.evaluate("lift('pad')")
+    page.evaluate(hold, "pointerdown")
+    page.evaluate(hold, "pointerup")
+    looks(180)  # (a quick tap is a glance)
+    looks(0)
+    page.keyboard.down("r")
+    page.wait_for_timeout(900)
+    looks(180)
+    page.keyboard.up("r")
+    looks(0)
+    page.tap("#menuBtn")
+    page.wait_for_selector("#pause")
+    page.wait_for_function("rearBtn.hidden")
+    page.context.close()
+    print("Lookout and the rear view button ok", flush=True)
+
+
 def chains(browser, scale):
     """Lay out nine bombs on open lanes. Only the centre fuse starts short. The game handles the rest."""
     page = phone(browser, scale=scale)
@@ -376,9 +492,9 @@ def online(browser, url):
     guest.wait_for_selector("#lobby")
     guest.tap("#pgMatch")
     switch(guest, "#viewOpts")
-    switch(guest, "#viewOpts")  # (Behind, with the controls last in the list: Drag + smart (nearest enemy))
+    switch(guest, "#viewOpts")  # (Behind, with the controls last in the list: Lookout)
     guest.tap('#viewOpts [aria-label="Previous controls"]')
-    assert guest.evaluate("__game.prefs.chase && __game.prefs.fpStyle === 'lookrival'")
+    assert guest.evaluate("__game.prefs.chase && __game.prefs.fpStyle === 'lookout'")
     assert not host.evaluate("__game.prefs.firstPerson")
     host.evaluate("__game.net.send({t:'start'})")
     guest.wait_for_function("__game.mode==='playing' && !eyes.hidden")
@@ -411,6 +527,7 @@ if __name__ == "__main__":
                     local(b, arena, size, grown)
         controls(b)
         mixes(b)
+        lookout(b)
         fallback(b)
         taken(b)
         if os.getenv("CHAINS"):

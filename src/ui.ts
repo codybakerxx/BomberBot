@@ -490,8 +490,8 @@ export function wireConfirm(): void {
 
 /** How long a pressed button stays lit, in thousandths of a second. */
 const FLASH_MS = 220;
-/** The menus' buttons that light up when pressed (the round's own A and B, `.tbtn`, are left alone). */
-const FLASHABLE = 'button:not(.tbtn), [role="spinbutton"]';
+/** The menus' buttons that light up when pressed (the round's own, A and B, `.tbtn`, and Rear view, are left alone). */
+const FLASHABLE = 'button:not(.tbtn, #rearBtn), [role="spinbutton"]';
 
 /**
  * Every menu button lights up for a moment when it is pressed (the owner's ask: so the player can see the tap

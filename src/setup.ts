@@ -1166,12 +1166,14 @@ export const CAMERA = {
 } as const;
 
 /** First person's ways to steer (firstperson.ts `FpStyle`), in the order the View settings list them. */
-export const FP_STYLE_IDS = ['follow', 'astra', 'auto', 'smart', 'snap', 'corner', 'look', 'swipe', 'look90', 'looksmart', 'lookblocks', 'lookrival'] as const;
+export const FP_STYLE_IDS = ['follow', 'astra', 'auto', 'smart', 'snap', 'corner', 'look', 'swipe', 'look90', 'looksmart', 'lookblocks', 'lookrival', 'lookout'] as const;
 export const FP_STYLE_NAMES = [
   'Turn as you walk', 'Astra move 1', 'Turn as you walk (auto)', 'Turn as you walk (smart)', 'Snap turns', 'Corner steering', 'Drag to look', 'Swipe to turn',
   // (the owner's asks for Behind, 1 January 2027: Drag to look with 90° swipes, then three mixes of it with smart.
   // \u00a0 is a space that keeps the words either side of it on one line)
   'Drag to look (90°\u00a0swipes)', 'Drag + smart', 'Drag + smart (2\u00a0blocks)', 'Drag + smart (nearest enemy)',
+  // (his next ask, the same day: one as easy and good as top down. lookout.ts)
+  'Lookout',
 ];
 
 /**
@@ -1196,6 +1198,8 @@ export interface Prefs {
   turnSpeed: number;
   miniMap: boolean;
   rivalArrows: boolean;
+  /** first person's small button that looks behind you while held (the owner's ask, 1 January 2027) */
+  rearView: boolean;
   soundOn: boolean;
   /** 0 to 100 */
   volume: number;
@@ -1228,7 +1232,7 @@ export interface Prefs {
 export function defaultPrefs(): Prefs {
   return {
     firstPerson: false, chase: false, chaseBack: CAMERA.chaseBack.normal, lanePull: 0, fpStyle: 'follow', eyeHeight: CAMERA.eyeHeight.normal, lookDown: CAMERA.lookDown.normal, fov: CAMERA.fov.normal,
-    turnSpeed: CAMERA.turnSpeed.normal, miniMap: false, rivalArrows: true,
+    turnSpeed: CAMERA.turnSpeed.normal, miniMap: false, rivalArrows: true, rearView: false,
     soundOn: true, volume: 80, muted: [], sharpness: DEFAULT_SHARPNESS, ghosts: true, orangeFire: false, calm: false, padShow: 100, keys: defaultKeys(), padKeys: defaultPad(), rumble: true, planeInverse: true,
   };
 }
@@ -1249,6 +1253,7 @@ export function readPrefs(raw: unknown): Prefs {
     turnSpeed: clampInt(r.turnSpeed, CAMERA.turnSpeed.min, CAMERA.turnSpeed.max, d.turnSpeed),
     miniMap: r.miniMap === true,
     rivalArrows: typeof r.rivalArrows === 'boolean' ? r.rivalArrows : d.rivalArrows,
+    rearView: r.rearView === true,
     soundOn: typeof r.soundOn === 'boolean' ? r.soundOn : d.soundOn,
     volume: clampInt(r.volume, 0, 100, d.volume),
     muted: Array.isArray(r.muted) ? r.muted.filter((m) => SOUND_NAMES.some(([id]) => id === m)) : [],
