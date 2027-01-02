@@ -17,6 +17,8 @@ Open **Match › View** to switch between **Top down** (default), **First person
 
 Try **Astra move 1** under **Match › Controls** in First person or Behind. Hold forward through bends, lean to pick the next turn, then straighten when you see the gold arrow. Pull back to turn around and run.
 
+Newest to try there: **Drag to look (90° swipes)** and three called **Drag + smart**, where your robot walks whichever way you swipe and the view turns by itself: at corners, after two blocks, or to face the nearest enemy.
+
 Working today:
 
 - Five maps with three arena sizes and a new layout every round
@@ -110,6 +112,7 @@ src/
   render.ts     the top-down arena and shared drawing functions
   firstperson.ts  First person and Behind cameras, input translation and WebGL drawing
   astra.ts      optional one-thumb steering and branch selection
+  lookwalk.ts   90° swipes on the arena, blocks walked one way, facing the nearest enemy
   modelBatch.ts   shared WebGL drawing for robot3d.ts and bomb3d.ts
   bomb.ts       shared fuse timing and rope curves for bombArt.ts and bomb3d.ts
   items.ts      all 14 item icons

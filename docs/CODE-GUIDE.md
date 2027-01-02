@@ -205,6 +205,10 @@ The symbols in `src/items.ts` are paths on a 100-unit grid. `ink` is the main si
 
 Run `npx tsx experiments/astra.ts` to replay four thumb paths, or `ASTRA=1 python3 tools/firstperson-check.py` after building to play CPU matches with this style in all map and size combinations.
 
+`src/lookwalk.ts` has the parts of the newest styles (1 January 2027) that stand on their own, all pure. `ArenaSwipe` follows the finger on the arena for Drag to look (90° swipes) and says when to look and when to swing to a lane; `wireLook` in `main.ts` feeds it. `Walked` counts blocks walked one way, and `FaceRival` picks the nearest enemy, the lane to face and the lean. `Steering.lookWalk` in `firstperson.ts` is the pad for the three mixes of Drag to look and smart: it keeps the map direction a press asked for (`bound`) while the press is held, and decides when the view swings. `swing(…, true)` is a turn nobody asked for at that moment: it uses the softer spring, and `reading` still gives the old lane until the picture was half way round `REACT` ago. `grab` is the finger on the arena. The older styles use none of it.
+
+Run `npx tsx experiments/look-mixes.ts finger` to see which swipes turn how far, or `rounds` for how often each style swings the view over 40 rounds.
+
 `FirstPerson.frame` draws the arena and effects in at most three WebGL draws. One static mesh holds the sky, floor and exposed block faces. It changes when `groundKey` changes. The second mesh holds moving arena objects. The third holds transparent effects. Two additional batches use `src/modelBatch.ts` for all visible robots and bombs, one draw per model on hardware with instancing. The fallback draws the same geometry per object. The texture sheet is painted in code using the same map and item functions as the overhead game. Blackout uses `lights`, `flashLight`, `redFlash` and `isLit` from the game. Neither camera nor renderer writes to the world.
 
 The first-person robot uses `src/robot3d.ts`. `robotMesh` builds an indexed mesh from cross sections once for each WebGL context. `RobotModels` shares it across players, decoys and the horde. A single instanced draw handles all robots that may be visible. Without `ANGLE_instanced_arrays` it draws the same mesh once per visible robot. The shader poses the arms, legs and crown, draws the curved glass and light strip, and samples the same Blackout lighting as the arena. `HEAD_TOP` sets both model height and the sight line for names. The overhead sprites stay in `robot.ts`.
@@ -311,6 +315,7 @@ Uses esbuild to bundle `src/audioWorker.ts` as text inside `src/main.ts`, pastes
 
 | File | Covers |
 |---|---|
+| `tests/lookwalk.test.ts` | Drag to look (90° swipes) and the three mixes with smart: swipes of every length and speed, slow looks, the count of blocks, who is nearest (sides, decoys, the horde, Blackout), the enemy kept in the picture from every side, every way the pad can send the robot, corridors, the scrambler, looks made by hand, swipes the pad first misreads, and random play on every floor |
 | `tests/astra.test.ts` | Astra thumb paths, turns, forks, reversals, cancellations, camera response and actions through network inputs |
 | `tests/audio.test.ts` | All 30 sound IDs, repeatable synthesis, distinct attacks, levels, mono compatibility, memory use and the blast fade |
 | `tests/rules.test.ts` | The arena, walking and stopping, which way the robot looks, bombs and blasts, power-ups, chain reactions, kicking, lifting and throwing, winning, turning at openings, repeatability from a seed, and 45,000 ticks of random play that must never leave a robot inside a block or jittering |

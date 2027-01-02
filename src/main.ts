@@ -13,7 +13,8 @@
 import { createWorld, step, ticksLeft, wireSpot, inRound, stageStarts, World, PlayerInput, type Player, Dir, TICK_HZ, DEATH_TICKS, type GameEvent, tileAt, FLOOR, DX, DY } from './sim';
 import { Bot, BotLevel, BOT_LEVELS, LEVELS, createBot, botInput, createDecoyBrains, decoyInputs } from './bot';
 import { COLORS, NOBODY, botName, colorById, drawAngels, drawBarrel, drawFloor, drawSignalIcon, drawGround, drawHead, drawItemTile, drawStatic, drawDynamic, drawGhosts, drawWireIcon, drawZombieIcon, groundKey, setMap, setOrangeFire, warmRound, warmSprites } from './render';
-import { FirstPerson, movesAsTopDown } from './firstperson';
+import { FirstPerson, looksAndWalks, movesAsTopDown } from './firstperson';
+import { ArenaSwipe, type Swiped } from './lookwalk';
 import { drawBeltIcon } from './factory';
 import { Input, PadReader, pilotAim, typing } from './input';
 import { drawTitle, closeTitle, drawIcon } from './title';
@@ -837,7 +838,11 @@ function localInput(p: Player): PlayerInput {
   fp.steering.setStyle(prefs.fpStyle);
   fp.steering.joy = input.joystick(prefs.fpStyle === 'astra');
   fp.steering.swipe = input.padSwipe();
-  if (input.takeDoubleTap() && movesAsTopDown(prefs.fpStyle)) fp.steering.turnRound = true;
+  if (input.takeDoubleTap() && (movesAsTopDown(prefs.fpStyle) || looksAndWalks(prefs.fpStyle))) fp.steering.turnRound = true;
+  fp.steering.strokes = input.pad.strokes;
+  fp.steering.bends = input.pad.bends;
+  fp.steering.half = (prefs.fov * Math.PI) / 360;
+  fp.steering.back = prefs.chase ? prefs.chaseBack / 100 : 0;
   fp.steering.pull = prefs.lanePull;
   const w = shownWorld(), cx = Math.round(p.x), cy = Math.round(p.y);
   const free = (x: number, y: number): boolean => tileAt(w, x, y) === FLOOR && !w.bombs.some(b => b.cx === x && b.cy === y);
@@ -851,11 +856,14 @@ function localInput(p: Player): PlayerInput {
  * round (an invisible area over it: the arena has no controls on it, upright or sideways), or in Swipe to turn a
  * long quick swipe turns a quarter turn, on the arena or on the pad; Q and E turn; a controller's right stick looks
  * and its shoulder buttons turn. All of it only moves the camera here: what is sent is still a map direction.
+ * In Drag to look (90° swipes) a slow drag looks and a quick swipe on the arena turns a quarter turn (`ArenaSwipe`);
+ * in it and the mixes of Drag to look and smart (1 January 2027) the view is yours while a finger is on the arena.
  */
 const DRAG_TURN = Math.PI; // a drag the arena's whole width looks half way round, at Turn speed 100%
 const FLICK_MS = 320; // a swipe that turns: this quick
 const FLICK_ARENA = 0.22; // and across this much of the arena (or 60 px at least)
 const FLICK_PAD = 80; // on the pad: this many pixels sideways, mostly level
+const swiping = new ArenaSwipe();
 function wireLook(): void {
   let id = -1;
   let x = 0;
@@ -871,6 +879,9 @@ function wireLook(): void {
     y0 = e.clientY;
     t0 = performance.now();
     turned = false;
+    const steering = fpLive()?.steering;
+    steering?.grab(true);
+    swiping.down(x, y0, t0, steering?.quarter ?? 0);
     try {
       lookZone.setPointerCapture(id);
     } catch {
@@ -878,11 +889,24 @@ function wireLook(): void {
     }
     initAudio();
   });
+  /** how far the view turns for each pixel a drag goes, in radians */
+  const turnPerPx = (): number => (DRAG_TURN / (lookZone.getBoundingClientRect().width || 1)) * (prefs.turnSpeed / 100);
+  /** Drag to look (90° swipes): what the finger asked for, done */
+  const swiped = (s: Swiped, now: number): void => {
+    const steering = fpLive()?.steering;
+    if (s.to !== null) steering?.swingTo(s.to, s.speed);
+    else steering?.look(s.look * (Math.PI / 2), now / 1000);
+  };
   lookZone.addEventListener('pointermove', (e) => {
     const fp = fpLive();
     if (e.pointerId !== id || !fp) return;
+    fp.steering.grab(true); // (a round may have begun with the finger already down)
     const box = lookZone.getBoundingClientRect();
     const now = performance.now();
+    if (prefs.fpStyle === 'look90') {
+      swiped(swiping.move(e.clientX, e.clientY, now, turnPerPx() / (Math.PI / 2), fp.steering.quarter), now);
+      return;
+    }
     if (prefs.fpStyle === 'swipe') {
       const tx = e.clientX - x0, ty = e.clientY - y0;
       if (turned || now - t0 > FLICK_MS) return;
@@ -898,12 +922,24 @@ function wireLook(): void {
     fp.steering.look(((e.clientX - x) / (box.width || 1)) * DRAG_TURN * (prefs.turnSpeed / 100), now / 1000);
     x = e.clientX;
   });
+  const letGo = (): void => {
+    if (id === -1) return;
+    id = -1;
+    const now = performance.now();
+    const steering = fpLive()?.steering;
+    if (steering && prefs.fpStyle === 'look90') swiped(swiping.up(now, turnPerPx() / (Math.PI / 2), steering.quarter), now);
+    first?.steering.grab(false);
+  };
   const end = (e: PointerEvent): void => {
-    if (e.pointerId === id) id = -1;
+    if (e.pointerId === id) letGo();
   };
   lookZone.addEventListener('pointerup', end);
   lookZone.addEventListener('pointercancel', end);
   lookZone.addEventListener('lostpointercapture', end);
+  // (the only finger on the screen is somewhere else: the one on the arena was lifted unheard, as `staleTouches`)
+  window.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1 && e.target !== lookZone) letGo();
+  }, { capture: true, passive: true });
   // Swipe to turn on the pad too: a quick long swipe sideways turns, and is not also a step to that side
   const zone = $('dzone');
   let pid = -1;
@@ -959,7 +995,7 @@ function lookPad(): void {
   if (free(PAD.LB) && r.pressed(PAD.LB)) fp.steering.turn(-1, now);
   if (free(PAD.RB) && r.pressed(PAD.RB)) fp.steering.turn(1, now);
   const x = r.rx;
-  if (prefs.fpStyle === 'swipe') {
+  if (prefs.fpStyle === 'swipe' || prefs.fpStyle === 'look90') {
     if (!stickTurned && Math.abs(x) > 0.75) {
       fp.steering.turn(Math.sign(x), now);
       stickTurned = true;
@@ -2239,6 +2275,10 @@ const STYLE_HELP: Record<(typeof FP_STYLE_IDS)[number], string> = {
   corner: 'Hold up to run down the lane. Lean your thumb up and to a side and you take the next opening on that side, and the view turns with you. Left or right alone turns a quarter turn on the spot, down turns round.',
   look: 'Drag the arena to look round. Up walks where you look, down backs up, left and right step sideways.',
   swipe: 'A long quick swipe turns a quarter turn: across the arena, or across the pad. Swipe the arena down to turn round. Up walks where you look, left and right step sideways.',
+  look90: 'As Drag to look, but a quick swipe across the arena turns you exactly 90°, and a swipe up or down turns you round. Drag slowly to look about: let go and the view always ends up straight.',
+  looksmart: 'Your robot sets off at once, whichever way you swipe the pad, and the view turns with it at every corner. Down backs up. In a corridor, left or right turns you round; a double tap does anywhere. Drag the arena to look: the view is yours while your finger is on it.',
+  lookblocks: 'Your robot sets off at once, whichever way you swipe the pad, and the view stays as it is. Once you have walked two blocks one way, backwards too, the view turns to face that way. In a corridor, left or right turns you round; a double tap does anywhere. Drag the arena to look.',
+  lookrival: 'The view turns by itself to face the nearest enemy. Your robot sets off at once, whichever way you swipe the pad, and keeps going that way until you swipe again, however the view turns. Drag the arena to look somewhere else: a moment after you let go, it goes back to the enemy.',
 };
 /** What each lane pull does, for its info pop-up (the order of LANE_PULL_NAMES). */
 const PULL_HELP = [

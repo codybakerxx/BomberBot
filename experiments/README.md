@@ -22,6 +22,8 @@ npx tsx experiments/pilot.ts
 npx tsx experiments/item-rarity.ts
 npx tsx experiments/zombie-matches.ts normal
 npx tsx experiments/smart-turn.ts
+npx tsx experiments/look-mixes.ts finger
+npx tsx experiments/look-mixes.ts rounds
 ```
 
 The "current" columns use the live code in `src/`, so they change whenever the controls change. The "previous" columns use a frozen copy of the older logic kept in `previous-build.ts`.
@@ -242,6 +244,24 @@ So a normal swipe turns round as soon as it passes 30 px, and only a short swipe
 | Pull back 54 px on tick 12 | Starts moving south on tick 12 | Auto and Smart also back up then. Astra turns the view to follow the escape. |
 
 These are reproducible input timings. Only playing on a phone can answer whether the style feels easier.
+
+## `look-mixes.ts`: Drag to look (90° swipes) and the three mixes with smart
+
+First person's four newest styles (1 January 2027, the owner's ask).
+
+`finger`: a made-up finger swipes across a 390 px wide arena in Drag to look (90° swipes). Every level swipe from 16 px in 0.06 s, or from 40 px at any speed, to 300 px ends exactly 90° round; 12 px, or 32 px taken slowly, goes back. A swipe of 90 px is settled 50 ms in when it takes 0.12 s, and 150 ms in when it takes 0.3 s, before the finger lifts. A slow drag (140 px in 0.9 s) follows the finger and goes on to 90° when let go. Steeper than about 50°, a quick one turns round.
+
+`rounds`: a Normal CPU player's way through 40 rounds, pressed on the pad by someone going by the picture of 0.12 s before (`LATE`, in ticks). A minute of play:
+
+| Style | The view swings | It turns in all | Nearest enemy in the picture | Went another way than meant |
+|---|---|---|---|---|
+| Drag to look (no drags made) | 0 | 0° | 63% | 0.0% |
+| Turn as you walk (smart) | 58 | 6,117° | 39% | 16.3% |
+| Drag + smart | 51 | 5,263° | 38% | 9.8% |
+| Drag + smart (2 blocks) | 11 | 896° | 54% | 0.8% |
+| Drag + smart (nearest enemy) | 9 | 981° | 88% | 0.1% |
+
+The last column is not a mark for Smart and Drag + smart: their view turns the moment the robot takes a corner, and someone used to that presses for the view to come, which this made-up player does not. For the other two it is the one to watch, since there the view turns without being asked: reading a press from the picture as it was (`REACT` in firstperson.ts) brought it down from 2.3% and 2.7%. How any of them feels can only be found on a phone.
 
 ## `previous-build.ts`
 

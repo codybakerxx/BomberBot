@@ -149,6 +149,21 @@ async def main():
             await pg.evaluate("document.getElementById('colOk').click(); document.getElementById('pgMatch').click()"); await look('lobby match')
             for y in (500, 1200, 5000):
                 await pg.evaluate(f"document.querySelector('#lobby .scroll').scrollTop = {y}"); await look('lobby match scrolled')
+            # the View settings with Behind on, every name in its Controls in turn, and what each one does (1 January 2027)
+            view = lambda label: pg.evaluate(f"""document.querySelector('#viewOpts [aria-label="{label}"]').click()""")
+            await view('Next view'); await view('Next view')
+            first = await pg.evaluate("__game.prefs.fpStyle")
+            while True:
+                style = await pg.evaluate("__game.prefs.fpStyle")
+                await look(f'view, {style}')
+                await pg.evaluate("(() => { const e = [...document.querySelectorAll('#viewOpts .opt-label')].find(e => e.textContent === 'Controls'); e.scrollIntoView({block: 'center'}); })()"); await pg.wait_for_timeout(50)
+                await pg.evaluate("[...document.querySelectorAll('#viewOpts .opt-label')].find(e => e.textContent === 'Controls').click()"); await look(f'what {style} does')
+                off = await pg.evaluate("(() => { const p = document.querySelector('.info-pop'), r = p?.getBoundingClientRect(); return !p || p.hidden ? 'no pop-up' : r.top < 0 || r.bottom > innerHeight ? 'runs off the screen: ' + Math.round(r.top) + '..' + Math.round(r.bottom) : ''; })()")
+                if off: total += 1; print(f'  {w}x{h} what {style} does: {off}')
+                await pg.keyboard.press('Escape')
+                await view('Next controls')
+                if await pg.evaluate("__game.prefs.fpStyle") == first: break
+            await view('Next view')
             await pg.evaluate("document.getElementById('lobbySettings').click()")
             for t in ['Controls','Gamepad','Sound','Graphics','App']:
                 await pg.evaluate(f"document.getElementById('pg{t}').click(); document.querySelector('#settings .scroll').scrollTop = 0"); await look('settings ' + t)

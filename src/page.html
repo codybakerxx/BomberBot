@@ -147,6 +147,8 @@
   #quickMenu { max-height: calc(100vh - 56px); overflow-y: auto; }
   .view-controls > [hidden], .map-opts[hidden] { display: none; }
   #viewOpts .opt-choice .opt-value { width: clamp(96px, 32vw, 146px); font-size: 14px; line-height: 1.25; }
+  /* (on the narrowest phones the name would run under the arrow) */
+  @media (max-width: 359px) { #viewOpts .opt-choice .opt-label { font-size: 12px; letter-spacing: .04em; } }
   #quickMenu .opt-choice .opt-value { width: clamp(90px, calc(100vw - 232px), 104px); min-width: 0; font-size: 13px; line-height: 1.2; }
   #quickMenu .opt-choice .opt-label { font-size: 12px; letter-spacing: .04em; }
   .quick-pop h3 { margin: 2px 4px 0; font: 700 13px/1 var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); }

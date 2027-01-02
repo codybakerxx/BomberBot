@@ -1166,8 +1166,13 @@ export const CAMERA = {
 } as const;
 
 /** First person's ways to steer (firstperson.ts `FpStyle`), in the order the View settings list them. */
-export const FP_STYLE_IDS = ['follow', 'astra', 'auto', 'smart', 'snap', 'corner', 'look', 'swipe'] as const;
-export const FP_STYLE_NAMES = ['Turn as you walk', 'Astra move 1', 'Turn as you walk (auto)', 'Turn as you walk (smart)', 'Snap turns', 'Corner steering', 'Drag to look', 'Swipe to turn'];
+export const FP_STYLE_IDS = ['follow', 'astra', 'auto', 'smart', 'snap', 'corner', 'look', 'swipe', 'look90', 'looksmart', 'lookblocks', 'lookrival'] as const;
+export const FP_STYLE_NAMES = [
+  'Turn as you walk', 'Astra move 1', 'Turn as you walk (auto)', 'Turn as you walk (smart)', 'Snap turns', 'Corner steering', 'Drag to look', 'Swipe to turn',
+  // (the owner's asks for Behind, 1 January 2027: Drag to look with 90° swipes, then three mixes of it with smart.
+  // \u00a0 is a space that keeps the words either side of it on one line)
+  'Drag to look (90°\u00a0swipes)', 'Drag + smart', 'Drag + smart (2\u00a0blocks)', 'Drag + smart (nearest enemy)',
+];
 
 /**
  * Turn as you walk's pull toward the four lanes (the owner's ask, 14 December 2026: the turn while moving, with a

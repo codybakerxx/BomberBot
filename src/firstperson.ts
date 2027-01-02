@@ -16,6 +16,7 @@ import {
 import type { MapId, Prefs } from './setup';
 import type { PadSwipe } from './input';
 import { AstraMove } from './astra';
+import { FaceRival, turnsTo, Walked } from './lookwalk';
 import { HEAD_TOP, RobotModels } from './robot3d';
 import { BombModels } from './bomb3d';
 import { fuseShare, WARNING_TICKS, wickEnd } from './bomb';
@@ -117,6 +118,20 @@ const DOWN_TWICE = 0.35;
  */
 const SMALL_SWIPE = 30;
 const QUICK_SWIPE = 0.1;
+/**
+ * The mixes of Drag to look and Turn as you walk (smart) (`lookWalk`), when the view turns by itself unasked (after two
+ * blocks, or to face an enemy):
+ * - REACT: a press is made for the picture of about this long before (seconds). Until the view had swung more than
+ *   half way by then, a press still counts from the lane it is leaving.
+ * - HAND_PAUSE: facing the nearest enemy, a look made by hand is left alone for this long after the finger lifts.
+ * A side with no opening after all, standing, is given up after SET_OFF (the rules set off for the next tile's opening
+ * once asked for 0.15 s, LOOK_TICKS). Claude's numbers, to be tried on the owner's phone.
+ */
+const REACT = 0.12;
+const HAND_PAUSE = 1.2;
+const SET_OFF = 0.3;
+/** Stopped this far out of the middle of its tile, a robot counts as reaching the opening on the next one (`canGo`). */
+const LEANING = 0.2;
 /** The view never tilts down further than this (radians, about 80°): Look down on a high camera stops short of straight down. */
 const MAX_TILT = 1.4;
 /** The four plain pad directions as an aim (AIM_STEPS steps clockwise from the screen's right), for a pad that gives no aim. */
@@ -138,6 +153,11 @@ const AIM_OF_DIR: Record<number, number> = { 4: 0, 2: AIM_STEPS / 4, 3: AIM_STEP
  *   a side alone turns a quarter turn on the spot, down turns round.
  * - look: drag the arena (or the right stick) to look; the pad moves forward, back and sideways from there.
  * - swipe: as look, but a long quick swipe turns a quarter turn (on the arena or the pad), and a swipe down turns round.
+ * - look90: as look, but a quick swipe on the arena turns exactly a quarter turn, and a slow drag let go always ends on
+ *   a lane (lookwalk.ts `ArenaSwipe`). The pad never turns.
+ * - looksmart, lookblocks, lookrival: mixes of look and smart (`lookWalk`). The pad walks at once, any way from the
+ *   camera, and the view turns by itself: with the robot at a corner, once it has walked two blocks one way, or to
+ *   face the nearest enemy. A finger on the arena looks, and keeps the view while it is down.
  */
 export type FpStyle = Prefs['fpStyle'];
 /** A pad direction as quarter turns from straight ahead: up 0, right 1, down 2, left -1. */
@@ -147,6 +167,15 @@ const lane = (turns: number): Dir => CARDINAL[((turns % 4) + 4) % 4];
 /** The styles that move as top down and turn the view for you: Turn as you walk (auto) and (smart). */
 export function movesAsTopDown(style: FpStyle): boolean {
   return style === 'auto' || style === 'smart';
+}
+
+/** The mixes of Drag to look and Turn as you walk (smart): you look by hand, and the view also turns by itself. */
+export function looksAndWalks(style: FpStyle): boolean {
+  return style === 'looksmart' || style === 'lookblocks' || style === 'lookrival';
+}
+/** Drag to look's newer tests (1 January 2027): while a finger is on the arena, the view keeps the look it has. */
+function keepsLook(style: FpStyle): boolean {
+  return style === 'look90' || looksAndWalks(style);
 }
 
 /**
@@ -168,7 +197,7 @@ export class Steering {
   style: FpStyle = 'follow';
   /** where the camera is heading (radians, clockwise from north), not counting a glance */
   private target = 0;
-  /** a look away that eases back (no style uses it now; kept at 0) */
+  /** a look away on top of the lane, which eases in and back: only the lean toward the nearest enemy (`lookWalk`) */
   private glance = 0;
   /** the angle drawn */
   private shown = 0;
@@ -229,9 +258,48 @@ export class Steering {
   private sideDir: Dir = 0;
   private sideAt = -Infinity;
   private waiting = false;
+  /** The mixes (`lookWalk`): a finger is on the arena (`grab`), so the view is the player's and never turns by itself.
+   * Drag to look (90° swipes) uses it too, so a finger held still keeps the look it has. */
+  private grabbed = false;
+  /** the mixes: how many swipes the pad has had, and bends in them (swipe.ts), set before each `read`; and as last read */
+  strokes = 0;
+  bends = 0;
+  private strokesRead = 0;
+  private bendsRead = 0;
+  /** the mixes: half the field of view (radians) and how many blocks the camera is behind, set with the strokes */
+  half = 0.65;
+  back = 0;
+  /** the mixes: the map direction the press held asks for. It stays that while it is held, however the view turns by
+   * itself; only up (`onward`) follows a look made by hand. */
+  private bound: Dir = 0;
+  private onward = false;
+  /** the mixes: the lane the press held was read from, and whether it has turned the view since */
+  private pressLane = 0;
+  private pressTurned = false;
+  /** the mixes: the robot has moved since a side was asked for; and the corner it took, for the view to follow */
+  private setOff = false;
+  private follow: Dir = 0;
+  /** the mixes: the view has swung by itself (`swing`): the lane it left, and when the picture was half way round */
+  private swung = false;
+  private swungFrom = 0;
+  private halfwayAt = Infinity;
+  /** the Turn speed, as last drawn */
+  private pace = 100;
+  private readonly walked = new Walked();
+  private readonly rival = new FaceRival();
+
+  /** The mixes: nothing held, nobody faced, the count of blocks walked starts again. */
+  private letGo(): void {
+    this.bound = this.follow = 0;
+    this.onward = this.pressTurned = this.setOff = false;
+    this.walked.reset();
+    this.rival.reset();
+  }
 
   reset(direction: Dir): void {
     this.astra.reset();
+    this.letGo();
+    this.grabbed = this.swung = false;
     this.base = CARDINAL.indexOf(direction || 2);
     this.target = this.shown = this.base * QUARTER;
     this.glance = 0;
@@ -253,6 +321,10 @@ export class Steering {
       this.spin = this.rate = 0;
       this.soft = false;
       this.wasTurning = 0;
+    }
+    if (keepsLook(style) || keepsLook(this.style)) {
+      this.letGo();
+      this.grabbed = this.soft = this.swung = false;
     }
     this.style = style;
     this.target += this.glance;
@@ -298,6 +370,10 @@ export class Steering {
   get facing(): Dir {
     return lane(this.base);
   }
+  /** That lane in quarter turns clockwise from north, never wrapped round. */
+  get quarter(): number {
+    return this.base;
+  }
 
   /** Turn as you walk: a held turn spins the camera steadily, and it never settles into a lane. */
   private spinning(): boolean {
@@ -306,7 +382,8 @@ export class Steering {
 
   /** The styles whose camera glides on the spring (Snap turns and Corner steering turn by whole lanes, gliding). */
   private springy(): boolean {
-    return this.spinning() || this.style === 'astra' || this.style === 'snap' || this.style === 'corner' || movesAsTopDown(this.style);
+    return this.spinning() || this.style === 'astra' || this.style === 'snap' || this.style === 'corner' || movesAsTopDown(this.style)
+      || keepsLook(this.style);
   }
 
   /**
@@ -314,10 +391,10 @@ export class Steering {
    * (a block, a brick, a bomb, the outer wall), and the way back is open: a corridor, or a dead end. Not known (no
    * `free`): no.
    */
-  private walledIn(p: Player): boolean {
+  private walledIn(p: Player, here = Math.round(this.target / QUARTER)): boolean {
     const free = this.free;
     if (!free) return false;
-    const x = Math.round(p.x), y = Math.round(p.y), here = Math.round(this.target / QUARTER);
+    const x = Math.round(p.x), y = Math.round(p.y);
     const open = (turns: number): boolean => {
       const d = lane(here + turns);
       return free(x + DX[d], y + DY[d]);
@@ -350,8 +427,8 @@ export class Steering {
    * swipe asking for the side has just been let go.
    */
   private spotTurn(p: Player, time: number, ended = false): number | null {
-    const quarter = this.side, round = 2 * this.side;
-    if (this.style !== 'smart' || !this.walledIn(p)) return quarter;
+    const quarter = this.side, round = 2 * this.side, mix = looksAndWalks(this.style);
+    if (!(this.style === 'smart' || mix) || !this.walledIn(p, mix ? this.pressLane : undefined)) return quarter;
     const s = this.swipe;
     // keys and a controller have no size to read: always round (Q and E, LB and RB still turn a quarter)
     if (!s || s.dir !== this.sideDir) return ended ? quarter : round; // (ended: it was the pad's; a new touch since)
@@ -364,14 +441,72 @@ export class Steering {
   look(radians: number, time: number): void {
     if (!radians) return;
     this.lookedAt = time;
+    this.steady();
     this.shown += radians;
     this.target += radians;
     if (Math.abs(this.target / QUARTER - this.base) > LANE_SWITCH) {
       this.base = Math.round(this.target / QUARTER);
       this.astra.cancel();
-      this.held = 0; // turn as you walk: the held direction is read afresh from the new lane
+      if (looksAndWalks(this.style)) this.byHand();
+      else this.held = 0; // turn as you walk: the held direction is read afresh from the new lane
       this.waiting = false;
     }
+  }
+
+  /**
+   * Drag to look's newer tests: a finger comes down on the arena, or lifts. While it is there the view is the player's:
+   * it does not ease back into its lane, and nothing turns it by itself. (The older styles go on as they did.)
+   */
+  grab(on: boolean): void {
+    if (!keepsLook(this.style)) return;
+    this.grabbed = on;
+    if (on) this.steady();
+  }
+
+  /** A look made by hand sets off from where the view is, a lean toward an enemy included. */
+  private steady(): void {
+    this.target += this.glance;
+    this.glance = 0;
+  }
+
+  /**
+   * Drag to look (90° swipes): swing to a lane (quarter turns from north, `quarter`), carrying on at the speed the
+   * finger had (quarter turns a second to the right), but never so fast that the view would swing past it.
+   */
+  swingTo(to: number, speed = 0): void {
+    this.base = to;
+    this.target = to * QUARTER;
+    this.glance = 0;
+    const gap = this.target - this.shown, most = (1.8 / GLIDE) * (this.pace / 100) * Math.abs(gap);
+    this.spin = Math.sign(gap) * Math.min(most, Math.max(Math.sign(gap) * this.spin, Math.sign(gap) * speed * QUARTER, 0));
+  }
+
+  /** The mixes: turn the view to another lane. `itself`: nobody asked for it just now, so it goes gently and presses
+   * are read from the view it leaves for a moment longer. */
+  private swing(quarters: number, time: number, itself = false): void {
+    if (itself && !quarters) return;
+    this.swungFrom = this.reading(time);
+    this.swung = itself;
+    this.halfwayAt = Infinity;
+    this.base += quarters;
+    this.target = this.base * QUARTER;
+    this.soft = itself;
+  }
+
+  /** The mixes: the lane a press (or a throw) made now counts from: the camera's, or while it is only just swinging
+   * there by itself the one it left (see REACT). */
+  private reading(time: number): number {
+    return this.swung && time < this.halfwayAt + REACT ? this.swungFrom : this.base;
+  }
+
+  /** The mixes: the player has turned the view to another lane. Up walks where you look; the other ways carry on. */
+  private byHand(): void {
+    this.swung = this.soft = false;
+    this.follow = 0;
+    this.pressLane = this.base;
+    this.pressTurned = false;
+    if (this.onward) this.bound = this.facing;
+    this.walked.restart();
   }
 
   /** Quarter turns to the right (a quick swipe, Q and E, a controller's shoulder buttons). */
@@ -385,6 +520,14 @@ export class Steering {
       this.held = 0;
       return;
     }
+    if (looksAndWalks(this.style)) {
+      this.lookedAt = time;
+      this.base += quarters;
+      this.target = this.base * QUARTER;
+      this.glance = 0;
+      this.byHand();
+      return;
+    }
     this.base = Math.round(this.target / QUARTER) + quarters;
     this.target = this.base * QUARTER;
     this.glance = 0;
@@ -395,7 +538,9 @@ export class Steering {
   angle(time: number, speed = 100): number {
     const dt = this.last < 0 ? 0 : Math.max(0, Math.min(0.1, time - this.last));
     this.last = time;
+    this.pace = speed;
     if (this.stick) this.look(this.stick * LOOK_RATE * (speed / 100) * dt, time);
+    if (this.grabbed) this.lookedAt = time;
     if (this.spinning()) {
       // turn as you walk: held, the turn eases up to a steady speed; let go, it coasts to a stop and stays there
       const pull = PULLS[this.pull] ?? PULLS[0];
@@ -472,6 +617,10 @@ export class Steering {
       this.spin = 0;
       this.shown += (goal - this.shown) * (1 - Math.exp(-dt / (TURN_EASE * 100 / speed)));
     }
+    if (this.swung && this.halfwayAt === Infinity) {
+      const at = this.shown / QUARTER;
+      if (Math.abs(at - this.base) < Math.abs(at - this.swungFrom)) this.halfwayAt = time;
+    }
     return this.shown;
   }
 
@@ -488,15 +637,18 @@ export class Steering {
       this.astra.reset();
       this.held = this.walking = this.turning = this.going = 0;
       this.squaring = this.waiting = false;
-        return raw; // the wall and the plane have their own controls
+      this.letGo();
+      return raw; // the wall and the plane have their own controls
     }
-    const { a, b } = raw;
+    const { a, b } = raw, mix = looksAndWalks(this.style);
     let dir = raw.dir;
-    if (this.muted && dir !== this.muted) this.muted = 0;
+    // (the mixes: a second swipe the same way, from a thumb at rest, is a new press)
+    const again = mix && this.strokes !== this.strokesRead;
+    if (this.muted && (dir !== this.muted || again)) this.muted = 0;
     if (this.muted) dir = 0;
     // The rules reverse walking themselves, after counting down one tick. Only turns are local.
     const flipped = p.scrambleTicks > 1;
-    const fresh = dir !== this.held;
+    const was = this.held, fresh = dir !== was || (again && !!dir);
     this.held = dir;
     let walk: Dir = 0;
     switch (this.style) {
@@ -658,16 +810,148 @@ export class Steering {
         else if (t) walk = this.asking ? this.corner : this.cornered && time - this.turnedAt >= SNAP_WALK ? this.facing : 0;
         break;
       }
-      default: // look, swipe: forward, back and sideways from the camera's lane
+      case 'looksmart':
+      case 'lookblocks':
+      case 'lookrival': {
+        // (the pad reads a swipe from very little of it, and puts that right as more of it comes: still the one press)
+        const reread = fresh && !again && !!dir && !!was && this.bends === this.bendsRead && !!this.swipe?.down && this.swipe.dir === dir;
+        walk = this.lookWalk(dir, was, fresh, reread, p, time, flipped, world);
+        break;
+      }
+      default: // look, swipe, look90: forward, back and sideways from the camera's lane
         walk = dir ? lane(this.base + TURNS[dir]) : 0;
     }
+    this.strokesRead = this.strokes;
+    this.bendsRead = this.bends;
     // There is no separate aim in a walking input. The rules read facing *after* walking, so on a fresh
     // throw only, ask for that direction if the last walk didn't already set it. Never edit the player.
     // (On the map's directions a throw goes the way the robot faces, as top down.)
     if (b && !p.prevB && p.carrying && p.throwWait <= 1 && !p.bubbleTicks) {
-      walk = !walk && p.facing === this.facing ? 0 : flipped ? BACK[this.facing] : this.facing;
+      const ahead = mix ? lane(this.reading(time)) : this.facing;
+      walk = !walk && p.facing === ahead ? 0 : flipped ? BACK[ahead] : ahead;
     }
     return { dir: walk, a, b };
+  }
+
+  /**
+   * The mixes of Drag to look and Turn as you walk (smart) (the owner's asks, 1 January 2027). The pad is Drag to
+   * look's: it walks at once, forward, back or sideways from the camera, taking the next opening as top down. What a
+   * press asks for is a way on the map, kept while it is held, so the view turning by itself never changes where the
+   * robot is going; only up goes where you look when you look by hand. From Smart: a side in a corridor (`walledIn`)
+   * turns you round, a quick small one a quarter, and a double tap on the pad turns round.
+   * Then the view turns by itself, never while a finger (or the right stick) has it:
+   * - looksmart: with the robot, as it goes off to a side. A side it cannot go turns you on the spot, and down twice
+   *   turns round, as in Smart.
+   * - lookblocks: once the robot has walked two blocks one way, backing up too, to face that way. (So down twice only
+   *   ever backs up: with the view coming round by itself, it would stop you as you ran from a bomb.)
+   * - lookrival: to the lane nearest the nearest enemy, leaning a little to keep them in the picture. Nothing in a
+   *   corridor turns round here (back is a swipe down, the view being theirs). With nobody to face, as lookblocks.
+   */
+  private lookWalk(dir: Dir, was: Dir, fresh: boolean, reread: boolean, p: Player, time: number, flipped: boolean, w?: World): Dir {
+    const facesFoe = this.style === 'lookrival', turnsWith = this.style === 'looksmart';
+    let round = this.turnRound;
+    this.turnRound = false;
+    if (dir === 2 && was !== 2 && turnsWith) {
+      if (time - this.downAt <= DOWN_TWICE) {
+        round = true;
+        this.downAt = -Infinity;
+      } else this.downAt = time;
+    }
+    if (round) {
+      this.onward = false;
+      this.bound = this.corner = this.side = 0;
+      this.asking = this.waiting = false;
+      this.turnedAt = -Infinity;
+      this.turn(2, time);
+      this.muted = dir; // (the press that turned round doesn't also walk)
+      return 0;
+    }
+    // turn on the spot, from the lane the press was read from; held on, it walks the way it then faces
+    const turnSpot = (quarters: number): void => {
+      this.swing(this.pressLane + quarters - this.base, time);
+      this.pressTurned = true;
+      this.turnedAt = time;
+      this.bound = dir ? this.facing : 0;
+    };
+    // a side the robot cannot go
+    const shut = (): void => {
+      this.asking = this.waiting = false;
+      if (facesFoe || !(turnsWith || this.walledIn(p, this.pressLane))) return;
+      const quarters = this.spotTurn(p, time);
+      if (quarters !== null) turnSpot(quarters);
+      else this.waiting = true;
+    };
+    if (fresh) {
+      // let go while a short swipe was being weighed up: a quick small one, a quarter turn
+      if (this.waiting && !dir) turnSpot(this.spotTurn(p, time, true) ?? this.side);
+      const from = reread ? this.pressLane : this.reading(time);
+      // (a turn made for a reading the pad has put right was never asked for; and a view on its way round to where the
+      // robot was walking goes back when that press sends it another way: see REACT)
+      if (dir && from !== this.base && (reread ? this.pressTurned : !facesFoe)) this.swing(from - this.base, time);
+      this.pressLane = from;
+      this.asking = this.waiting = this.pressTurned = false;
+      this.turnedAt = -Infinity;
+      this.side = this.corner = 0;
+      this.onward = dir === 1;
+      this.bound = dir ? lane(from + TURNS[dir]) : 0;
+      if (dir) this.follow = 0;
+      if (dir === 3 || dir === 4) {
+        this.side = flipped ? -TURNS[dir] : TURNS[dir];
+        this.corner = lane(from + this.side);
+        this.sideDir = dir;
+        this.sideAt = time;
+        this.setOff = false;
+        if (this.canGo(p, w)) this.asking = true;
+        else shut();
+      }
+    } else if (this.waiting) shut();
+    if (this.asking) {
+      if (p.moving) {
+        this.setOff = true;
+        if (p.heading === this.corner) {
+          this.asking = false;
+          if (turnsWith) this.follow = this.corner;
+        }
+      } else if (this.setOff || time - this.sideAt > SET_OFF) shut(); // (stopped, or never got away: no opening after all)
+    }
+    const mine = this.grabbed || !!this.stick;
+    if (mine) this.steady();
+    if (this.follow && !mine) {
+      this.swing(turnsTo(this.base, this.follow), time);
+      this.follow = 0;
+      this.pressTurned = true;
+    }
+    if (!turnsWith) {
+      if (mine) this.walked.restart();
+      const walked = this.walked.read(p, time);
+      let foe = false;
+      if (facesFoe && w) {
+        const f = this.rival.read(w, p, this.base, !mine && time - this.lookedAt >= HAND_PAUSE, time, this.half, this.back);
+        this.swing(f.turn, time, true);
+        this.glance = f.lean * QUARTER;
+        foe = f.foe;
+      }
+      // (only the way it was sent: not while it is still running on to an opening to one side)
+      if (!foe && walked && walked === (flipped ? BACK[this.bound] : this.bound)) this.swing(turnsTo(this.base, walked), time, true);
+    }
+    return this.waiting || time - this.turnedAt < SNAP_WALK ? 0 : this.bound;
+  }
+
+  /**
+   * The mixes: whether the robot can go the way a side asks (`corner`). Running across it: if the rules have an opening
+   * to take there (or, as in Smart, it is not walled in, and they stop it at the next tile). Standing: if that side of
+   * its tile is open, or has a bomb the boot can kick, or the tile it is leaning out over is open that way (the rules
+   * step there for a press held a moment). Already going that way, or straight back: yes.
+   */
+  private canGo(p: Player, w?: World): boolean {
+    const free = this.free, d = this.corner;
+    if (!free) return true;
+    if (p.moving) return DX[p.heading] * DX[d] + DY[p.heading] * DY[d] !== 0 || this.openingAhead(p) || !this.walledIn(p, this.pressLane);
+    const x = Math.round(p.x), y = Math.round(p.y), bx = x + DX[d], by = y + DY[d];
+    if (free(bx, by) || (p.canKick && w?.bombs.some((b) => b.state === 'ground' && b.cx === bx && b.cy === by))) return true;
+    const lean = (off: number): number => (Math.abs(off) > LEANING ? Math.sign(off) : 0);
+    const ox = DX[d] ? 0 : lean(p.x - x), oy = DY[d] ? 0 : lean(p.y - y);
+    return !!(ox || oy) && free(x + ox, y + oy) && free(bx + ox, by + oy);
   }
 }
 

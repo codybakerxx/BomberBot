@@ -126,6 +126,14 @@ export class SwipePad {
    * For measuring how a player swipes (Match my thumb used it, until it was replaced by Movement sensitivity).
    */
   onStroke: ((vx: number, vy: number) => void) | null = null;
+  /**
+   * How many strokes have begun from a resting (or fresh) thumb, and how many have changed course half way (a new
+   * leg). Only counted here, never read: the pad answers exactly as it did before they were. First person's mixes of
+   * Drag to look and Turn as you walk (firstperson.ts `lookWalk`) tell by them a second swipe the same way from the
+   * first still held, and a first reading put right (neither count moves) from a swipe that turned.
+   */
+  strokes = 0;
+  bends = 0;
 
   private down = false;
   private resting = true;
@@ -202,6 +210,7 @@ export class SwipePad {
       if (len < (this.dir === 0 ? START : quiet)) return;
       // a deliberate stroke out of the quiet zone
       this.resting = false;
+      this.strokes++;
       this.dir = this.nearest(vx, vy);
       this.aim(this.cx, this.cy, vx, vy, len);
       this.young = len < REVISE_UNTIL;
@@ -246,6 +255,7 @@ export class SwipePad {
       // The thumb has broken away from the leg, sideways or backwards. A new leg
       // starts at the far end of the old one and is read on its own.
       this.reportEnd();
+      this.bends++;
       const kx = this.ox + this.ux * this.ext - this.uy * this.pref;
       const ky = this.oy + this.uy * this.ext + this.ux * this.pref;
       const vx = x - kx;

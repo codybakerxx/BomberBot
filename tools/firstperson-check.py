@@ -165,6 +165,95 @@ def controls(browser):
     print("touch, throw, plane, bubble, angel, spectator and zombie ok", flush=True)
 
 
+# A finger for the tests below, made inside the page so that its swipes keep their speed however slowly this browser draws.
+FINGER = """() => {
+  const spots = {arena: 'look', pad: 'dzone'}, ids = {arena: 71, pad: 72}, at = {};
+  const fire = (who, type, x, y) => document.getElementById(spots[who]).dispatchEvent(new PointerEvent('pointer' + type,
+    {pointerId: ids[who], isPrimary: who === 'pad', clientX: x, clientY: y, bubbles: true, cancelable: true, pointerType: 'touch'}));
+  window.lift = (who) => { if (at[who]) { fire(who, 'up', ...at[who]); delete at[who]; } };
+  window.swipe = ([who, dx, dy, ms, stay]) => new Promise((done) => {
+    const r = document.getElementById(spots[who]).getBoundingClientRect();
+    if (!at[who]) { at[who] = [r.left + r.width / 2, r.top + r.height / 2]; fire(who, 'down', ...at[who]); }
+    const [x, y] = at[who], t0 = performance.now();
+    const timer = setInterval(() => {
+      const k = Math.min(1, (performance.now() - t0) / ms), e = 0.5 - 0.5 * Math.cos(Math.PI * k);
+      at[who] = [x + dx * e, y + dy * e];
+      fire(who, 'move', ...at[who]);
+      if (k < 1) return;
+      clearInterval(timer);
+      if (!stay) window.lift(who);
+      done();
+    }, 8);
+  });
+  const gl = eyes.getContext('webgl'), prog = gl.getParameter(gl.CURRENT_PROGRAM);
+  window.looks = () => { const a = gl.getUniform(prog, gl.getUniformLocation(prog, 'axes')); return (Math.round(Math.atan2(a[1], a[0]) * 180 / Math.PI) + 360) % 360; };
+  window.bot = __game.world.players[0];
+  const w = __game.world;  // an open floor, and the CPU players stand still
+  __game.bots.length = w.items.length = 0;
+  for (let i = 0; i < w.tiles.length; i++) if (w.tiles[i] === 2) w.tiles[i] = 0;
+  w.players.forEach((p, i) => Object.assign(p, {x: [7, 1, 13, 13][i], y: [7, 1, 1, 11][i]}));
+}"""
+
+
+def mixes(browser):
+    """Drag to look (90° swipes) and its three mixes with Turn as you walk (smart), in Behind: a finger on the arena and
+    a thumb on the pad."""
+    for style in ["look90", "looksmart", "lookblocks", "lookrival"]:
+        page = phone(browser)
+        page.add_init_script(f"localStorage.prefs=JSON.stringify({{firstPerson:true,chase:true,fpStyle:'{style}'}});"
+                             "localStorage.matchSetup=JSON.stringify({v:8,arena:'classic',map:'midnight',timerOn:false});")
+        page.goto(PAGE)
+        page.tap("#titleLocal")
+        page.tap("#pgMatch")
+        start(page)
+        page.wait_for_function("!eyes.hidden && __game.world.tick > 3")
+        page.evaluate(FINGER)
+        swipe = lambda *a: page.evaluate("swipe", list(a))
+        looks = lambda way: page.wait_for_function(f"Math.abs((looks() - {way % 360} + 540) % 360 - 180) <= 2")
+        # (setting off the way the match began: whichever lane was clear)
+        if style == "lookrival":
+            page.evaluate("Object.assign(__game.world.players[1], {x: 7, y: 3})")
+            looks(0)
+        first = page.evaluate("Math.round(looks() / 90) * 90")
+        if style == "look90":
+            swipe("arena", 90, 5, 90)
+            looks(first + 90)
+            swipe("arena", -300, 9, 160)
+            looks(first)
+            swipe("arena", 4, 90, 110)
+            looks(first + 180)
+            swipe("arena", 60, 0, 700, True)
+            page.wait_for_timeout(900)
+            assert 15 < (page.evaluate("looks()") - first - 180) % 360 < 40, "a finger held still keeps its look"
+            page.evaluate("lift('arena')")
+            looks(first + 270)
+        else:
+            page.evaluate("window.from = [bot.x, bot.y]; window.went = () => Math.abs(bot.x - from[0]) + Math.abs(bot.y - from[1])")
+            swipe("pad", -50, 0, 90, True)
+            page.wait_for_function("went() > 0.8")
+            if style == "looksmart":
+                looks(first - 90)
+            else:
+                assert page.evaluate("looks()") == first % 360, "the view waits"
+            page.wait_for_function("!bot.moving")  # (up against the outer wall)
+            page.evaluate("lift('pad')")
+            if style == "lookblocks":
+                looks(first - 90)
+            if style == "lookrival":
+                page.evaluate("Object.assign(__game.world.players[1], {x: 7, y: bot.y})")
+                looks(90)
+            # the view is yours while a finger is on the arena
+            now = page.evaluate("Math.round(looks() / 90) * 90")
+            swipe("arena", 65, 0, 500, True)
+            page.wait_for_timeout(1500)
+            assert 15 < (page.evaluate("looks()") - now) % 360 < 45
+            page.evaluate("lift('arena')")
+            looks(now)
+        assert page.evaluate("!eyes.hidden && eyes.getContext('webgl').getError() === 0")
+        page.context.close()
+    print("Drag to look (90° swipes) and its three mixes ok", flush=True)
+
+
 def chains(browser, scale):
     """Lay out nine bombs on open lanes. Only the centre fuse starts short. The game handles the rest."""
     page = phone(browser, scale=scale)
@@ -287,6 +376,9 @@ def online(browser, url):
     guest.wait_for_selector("#lobby")
     guest.tap("#pgMatch")
     switch(guest, "#viewOpts")
+    switch(guest, "#viewOpts")  # (Behind, with the controls last in the list: Drag + smart (nearest enemy))
+    guest.tap('#viewOpts [aria-label="Previous controls"]')
+    assert guest.evaluate("__game.prefs.chase && __game.prefs.fpStyle === 'lookrival'")
     assert not host.evaluate("__game.prefs.firstPerson")
     host.evaluate("__game.net.send({t:'start'})")
     guest.wait_for_function("__game.mode==='playing' && !eyes.hidden")
@@ -318,6 +410,7 @@ if __name__ == "__main__":
                 for size in SIZES:
                     local(b, arena, size, grown)
         controls(b)
+        mixes(b)
         fallback(b)
         taken(b)
         if os.getenv("CHAINS"):

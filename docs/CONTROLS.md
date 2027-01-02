@@ -78,7 +78,7 @@ On **Match**, under the map, or in **Settings › Controls › First person**, u
 | Setting | Range | Starts at |
 |---|---|---|
 | View | Top down, First person (test) or Behind (test): first person from behind and above your robot, which is drawn | Top down |
-| Controls | the eight styles below | Turn as you walk |
+| Controls | the twelve styles below | Turn as you walk |
 | Lane pull | Off, Settle, Finish the turn, Gentle magnet, Firm magnet, Magnet + finish, Notch, Smart magnet, Catch (Turn as you walk only) | Off |
 | Camera back | 60% to 320% of a block behind (Behind only) | 160% |
 | Eye height | 85% to 200% of a block | 104% |
@@ -90,7 +90,7 @@ On **Match**, under the map, or in **Settings › Controls › First person**, u
 
 ### Control styles (the owner's ask, 13 December 2026)
 
-The first version only had tank turns and felt clunky, so there are eight to test. Every style keeps the usual pad, keys, D-pad and stick, and every one has an invisible look area over the arena picture: drag across it to look left and right.
+The first version only had tank turns and felt clunky, so there are twelve to test (the last four since 1 January 2027, asked for with Behind in mind; they are in the one list, so First person has them too). Every style keeps the usual pad, keys, D-pad and stick, and every one has an invisible look area over the arena picture: drag across it to look left and right.
 
 | Style | Walking | Turning |
 |---|---|---|
@@ -103,9 +103,13 @@ The first version only had tank turns and felt clunky, so there are eight to tes
 | Corner steering | Up runs down the lane. Up and to a side takes the next opening on that side: you keep running until there is one, then go round the corner (if you only just passed one, you step back to it). One lean, one corner: lean again for the next. | The view turns with you as you round a corner. Left or right alone turns a quarter turn on the spot, down turns round. (Claude's take for the same ask, 14 December 2026: steering like a car on rails.) |
 | Drag to look | Up walks where you look, down backs up, left and right step sideways. | Drag the arena. Past half way to the next lane, forward becomes that lane. |
 | Swipe to turn | As Drag to look. | A long quick swipe across the arena, or across the swipe pad, turns a quarter turn. A swipe down the arena turns round. A swipe on the pad does not also step. |
+| Drag to look (90° swipes) | As Drag to look. | A quick swipe across the arena turns exactly 90° that way, however long it is, and one up or down turns round. A slow drag looks about with your finger, for as long as it is there; let go and the view goes on to the next direction (or back, if it had turned less than 15°), so it always ends up straight. Swipes on the pad only walk. |
+| Drag + smart | Your robot sets off at once, whichever way you swipe the pad, as in Drag to look (Turn as you walk (smart) turns on the spot first). Running, it takes the next opening on that side. | The view turns with the robot as it goes off to a side. Down backs up, still looking ahead. Where a side is shut, as Smart: a corridor turns you round, anywhere else a quarter turn to face it. |
+| Drag + smart (2 blocks) | As Drag + smart. | The view stays as it is until you have walked two blocks one way, then turns to face that way; backing up too, when it turns round. In a corridor, left or right turns you round. |
+| Drag + smart (nearest enemy) | As Drag + smart. | The view turns by itself to face the nearest enemy, and leans a little further their way when it has to, so they stay in the picture. |
 
 - Keyboard: **Q** and **E** turn a quarter turn left and right in every style.
-- Controller: the right stick looks left and right (in Swipe to turn a flick of it turns), **LB** and **RB** turn a quarter turn unless they are given to an action.
+- Controller: the right stick looks left and right (in Swipe to turn and Drag to look (90° swipes) a flick of it turns), **LB** and **RB** turn a quarter turn unless they are given to an action.
 - A scrambler reverses the directions as usual; in the styles that turn, it also swaps left and right turns.
 - Tank turns, Zones (joystick) and Map directions were removed at the owner's ask, 15 December 2026.
 - A places a bomb. B keeps its usual jobs. A carried bomb goes along the lane the camera faces, even if the turn is still finishing on screen. When you turn without walking, throwing can take a small step. The rules set the robot's facing from a walk request immediately before they throw.
@@ -113,6 +117,28 @@ The first version only had tank turns and felt clunky, so there are eight to tes
 - A bubble raises the camera for the ride. Flying the plane temporarily restores top down. An angel looks into the arena from the wall with the usual wall controls. While down you can watch a surviving robot. When you rise as a zombie or return with another life the camera comes back to you. The end of the round shows the usual overhead celebration.
 
 If WebGL is unavailable the game tells you and switches back to Top down. If the picture is lost for a moment (an iPhone sends the game to the background), the round carries on in top down and first person comes back when the picture does.
+
+### The mixes of Drag to look and smart (the owner's ask, 1 January 2027)
+
+What the three Drag + smart styles share:
+
+- **Your robot only changes its way when you do something.** A swipe on the pad is read from the picture, and from then on the robot keeps going that way on the map until you lift or swipe again, however the view turns by itself meanwhile. Swiping the same way again, from a thumb that has come to rest (30 px further), counts afresh from where you look now.
+- **Up walks where you look.** Drag the arena while you hold up and the robot goes round with the view. Left, right and down carry on as you sent them.
+- **The view is yours while your finger is on the arena.** Nothing turns it by itself. Lift, and a moment later it is square to the blocks again. In Drag + smart a corner taken meanwhile is then followed. Facing the nearest enemy, it goes back to them 1.2 s after you let go.
+- A double tap on the pad turns round, as in Smart (pressing down twice does so in Drag + smart only: in the other two it just backs up). Q and E, LB and RB turn a quarter turn.
+- A swipe made just as the view starts to turn by itself is read from the picture as it was: it was made for what you saw then. In the 2 blocks style that also sends the view back.
+
+| What | Number |
+|---|---|
+| A swipe that turns 90° | 24 px within 0.09 s at 0.4 px a ms or faster, mostly level; or a flick of 14 px let go within 0.2 s. Up or down, 36 px. |
+| A slow drag let go | past 15° goes on to the next direction, less goes back |
+| A turn nobody asked for just then | on the softer spring (0.22 s; a turn you ask for has 0.17 s) |
+| The 2 blocks start again | at every change of direction, after a stop of 0.4 s, and after a look by hand |
+| The nearest enemy | in a straight line. The one being faced is kept until another is nearer than three quarters of its distance. Your side and your own decoys do not count; rivals' decoys do (nothing gives them away), and so does the horde. On Blackout, only who is lit, and then where they were last seen for 3.5 s. With nobody to face it turns as in the 2 blocks style. |
+| It swings to another direction | once they are 56° off the one it faces, for 0.2 s, and at most every 0.6 s |
+| It leans | as far as keeps them within 60% of the way to the edge of the picture, at most 30° |
+
+Over the same 40 rounds, walked by a Normal CPU player (`experiments/look-mixes.ts`), the view swung 58 times a minute in Turn as you walk (smart), 51 in Drag + smart, 11 in the 2 blocks style and 9 facing the nearest enemy, who was in the picture 88% of the time (39% in Smart). Claude's numbers, to be tried on the owner's phone.
 
 ### Astra move 1
 
